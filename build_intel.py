@@ -438,6 +438,16 @@ def main():
     oui = build_oui()
     print("Malware URLs / hashes...", file=sys.stderr)
     mal = build_malware(TF_EXTRA["sha256"], TF_EXTRA["urls"])
+    # Scam links and numbers reported by Horus Shield users and confirmed by the Horus team in Horus Studio.
+    community = {"domains": [], "phones": []}
+    cpath = os.path.join(HERE, "community.json")
+    if os.path.exists(cpath):
+        try:
+            c = json.load(open(cpath, encoding="utf-8"))
+            community["domains"] = [{"d": str(x["d"]).lower()} for x in c.get("domains", []) if "." in str(x.get("d", ""))]
+            community["phones"] = [{"p": str(x["p"])} for x in c.get("phones", []) if str(x.get("p", "")).isdigit()]
+        except Exception as e:
+            print(f"community.json ignored: {e}", file=sys.stderr)
     pack = {
         "schema": 1,
         "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -452,8 +462,9 @@ def main():
             "c2": "ThreatFox (abuse.ch, CC0) + Echap C2 indicators",
             "oui": "IEEE OUI registry via silverwind/oui-data",
             "malware": "URLhaus + MalwareBazaar (abuse.ch, CC0)",
+            "community": "Horus Shield user reports, confirmed by the Horus team",
         },
-        "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal,
+        "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
     }
     data = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
