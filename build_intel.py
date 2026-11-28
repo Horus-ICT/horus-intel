@@ -376,14 +376,8 @@ def build_malware(extra_hashes=None, extra_urls=None):
             except Exception as e:
                 print(f"  MalwareBazaar parse: {e}", file=sys.stderr)
     # keep what earlier daily packs collected, so the list grows instead of covering only 48 hours
-    prev = os.environ.get("PREV_PACK", "")
-    old_u, old_h = [], []
-    if prev and os.path.exists(prev):
-        try:
-            pm = json.load(open(prev, encoding="utf-8-sig")).get("malware") or {}
-            old_u, old_h = pm.get("urls") or [], pm.get("sha256") or []
-        except Exception as e:
-            print(f"  previous pack unreadable: {e}", file=sys.stderr)
+    pm = prev_pack().get("malware") or {}
+    old_u, old_h = pm.get("urls") or [], pm.get("sha256") or []
     new_u = sorted(urls); new_h = sorted(hashes)
     urls = list(dict.fromkeys(new_u + [u for u in old_u if u not in urls]))[:20000]
     hashes = list(dict.fromkeys(new_h + [h for h in old_h if h not in hashes]))[:30000]
@@ -392,13 +386,31 @@ def build_malware(extra_hashes=None, extra_urls=None):
     return {"urls": urls, "sha256": hashes}
 
 
+_PREV = None
+
+
 def prev_pack():
-    """The pack published last time (PREV_PACK), so a source that is down today keeps yesterday's data."""
-    p = os.environ.get("PREV_PACK", "")
+    """The pack published last time (PREV_PACK), so a source that is down today keeps yesterday's data.
+    Used only when its signature (PREV_SIG) checks out with the signing key's public half: data that is
+    re-signed today must be data that was signed before."""
+    global _PREV
+    if _PREV is not None:
+        return _PREV
+    _PREV = {}
+    p, sp = os.environ.get("PREV_PACK", ""), os.environ.get("PREV_SIG", "")
+    pem = os.environ.get("HORUS_INTEL_KEY", "").encode()
+    if not (p and sp and pem and os.path.exists(p) and os.path.exists(sp)):
+        return _PREV
     try:
-        return json.load(open(p, encoding="utf-8")) if p and os.path.exists(p) else {}
-    except Exception:
-        return {}
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+        data = open(p, "rb").read()
+        pub = serialization.load_pem_private_key(pem, password=None).public_key()
+        pub.verify(base64.b64decode(open(sp, "rb").read().strip()), data, padding.PKCS1v15(), hashes.SHA256())
+        _PREV = json.loads(data.decode("utf-8-sig"))
+    except Exception as e:
+        print(f"  previous pack not used (signature or format): {e}", file=sys.stderr)
+    return _PREV
 
 
 # --------------------------------------------------------------------- mercenary spyware (MVT)
