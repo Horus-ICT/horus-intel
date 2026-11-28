@@ -9,6 +9,9 @@ pack that Horus downloads and checks offline:
   * endoflife.date support dates for common Windows software
   * Windows 11 / 10 cumulative-update builds (patch level)
   * LOLDrivers vulnerable / malicious driver hashes
+  * Stalkerware (Echap) and mercenary spyware (MVT indicators: Pegasus, Predator, ...)
+  * C2 (ThreatFox), malware URLs and hashes (URLhaus, MalwareBazaar)
+  * Active phishing domains (Phishing.Database) as a compact Bloom filter
 
 Usage:
   python build_intel.py --out out/ --key keys/horus-intel-private.pem
@@ -16,7 +19,7 @@ Usage:
 
 Needs: pyyaml, cryptography.
 """
-import argparse, base64, datetime as dt, json, os, re, sys, time, urllib.request, urllib.error
+import argparse, base64, datetime as dt, hashlib, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
 
 UA = {"User-Agent": "Horus-Intel-Builder/1.0 (+https://github.com)"}
@@ -389,6 +392,86 @@ def build_malware(extra_hashes=None, extra_urls=None):
     return {"urls": urls, "sha256": hashes}
 
 
+def prev_pack():
+    """The pack published last time (PREV_PACK), so a source that is down today keeps yesterday's data."""
+    p = os.environ.get("PREV_PACK", "")
+    try:
+        return json.load(open(p, encoding="utf-8")) if p and os.path.exists(p) else {}
+    except Exception:
+        return {}
+
+
+# --------------------------------------------------------------------- mercenary spyware (MVT)
+def build_mercenary():
+    """MVT indicators index (MIT) -> each listed STIX2 file: Pegasus, Predator, RCS Lab, Hermit and others.
+    Returns (stalkerware-style entries with Android package names, C2 domains, names of the sets)."""
+    idx = yaml.safe_load(get(f"{GH}/mvt-project/mvt-indicators/main/indicators.yaml").decode("utf-8"))
+    apps, doms, names = [], {}, []
+    for ind in idx.get("indicators") or []:
+        g = ind.get("github") or {}
+        if ind.get("type") != "github" or not g.get("path") or g.get("repo") == "stalkerware-indicators":
+            continue  # stalkerware already comes straight from Echap
+        name = re.sub(r"\s*Indicators of Compromise\s*$", "", ind.get("name", "spyware")).strip()[:60]
+        try:
+            raw = get(f"{GH}/{g['owner']}/{g['repo']}/{g.get('branch', 'main')}/{g['path']}", timeout=90)
+            stix = json.loads(raw.decode("utf-8", "replace")) if raw else {}
+        except Exception as e:
+            print(f"  MVT {name}: skipped ({e})", file=sys.stderr)
+            continue
+        pk, nd = set(), 0
+        for o in stix.get("objects") or []:
+            if o.get("type") != "indicator":
+                continue
+            for m in re.finditer(r"(domain-name:value|app:id)\s*=\s*'([^']+)'", o.get("pattern", "")):
+                k, v = m.group(1), m.group(2).strip()
+                if k == "domain-name:value" and "." in v:
+                    doms[v.lower().rstrip(".")] = {"src": "MVT", "tag": name[:40]}; nd += 1
+                elif k == "app:id" and re.match(r"^[A-Za-z][\w]*(\.[\w]+)+$", v):
+                    pk.add(v)
+        if pk:
+            apps.append({"name": name, "type": "mercenary", "packages": sorted(pk), "certificates": []})
+        names.append(name)
+        print(f"  MVT {name}: {len(pk)} apps, {nd} domains", file=sys.stderr)
+    return apps, doms, names
+
+
+# --------------------------------------------------------------------- phishing (Bloom filter)
+def bloom(items, p=1e-4):
+    """Bloom filter shared with the apps: SHA-256 of the item, h1 = bytes 0-7, h2 = bytes 8-15 (big-endian),
+    bit j = (h1 mod m + i * (h2 mod m)) mod m for i in 0..k-1; bit j is (byte j>>3, mask 1 << (j & 7))."""
+    n = max(1, len(items))
+    m = int(-n * math.log(p) / (math.log(2) ** 2)) // 8 * 8 + 8
+    k = max(1, round(m / n * math.log(2)))
+    bits = bytearray(m // 8)
+    for it in items:
+        h = hashlib.sha256(it.encode("utf-8")).digest()
+        a, b = int.from_bytes(h[:8], "big") % m, int.from_bytes(h[8:16], "big") % m
+        for i in range(k):
+            j = (a + i * b) % m
+            bits[j >> 3] |= 1 << (j & 7)
+    return {"m": m, "k": k, "n": len(items), "bits": base64.b64encode(bytes(bits)).decode()}
+
+
+def bloom_has(f, item):
+    m, k, bits = f["m"], f["k"], base64.b64decode(f["bits"])
+    h = hashlib.sha256(item.encode("utf-8")).digest()
+    a, b = int.from_bytes(h[:8], "big") % m, int.from_bytes(h[8:16], "big") % m
+    return all(bits[((a + i * b) % m) >> 3] & (1 << (((a + i * b) % m) & 7)) for i in range(k))
+
+
+def build_phishing():
+    """Phishing.Database (MIT): domains confirmed as active phishing, tested daily by its maintainers."""
+    t = get(f"{GH}/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", timeout=240)
+    doms = sorted({l.strip().lower().rstrip(".") for l in (t or b"").decode("utf-8", "ignore").splitlines()
+                   if l.strip() and not l.startswith("#") and "." in l and " " not in l.strip()})
+    if len(doms) < 10000:
+        raise RuntimeError(f"only {len(doms)} phishing domains")
+    f = bloom(doms)
+    assert all(bloom_has(f, d) for d in doms[:: max(1, len(doms) // 500)])
+    print(f"  Phishing.Database: {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB, k={f['k']}", file=sys.stderr)
+    return f
+
+
 def build_oui():
     d = get_json(f"{GH}/silverwind/oui-data/master/index.json", timeout=120)
     out = {}
@@ -438,6 +521,24 @@ def main():
     oui = build_oui()
     print("Malware URLs / hashes...", file=sys.stderr)
     mal = build_malware(TF_EXTRA["sha256"], TF_EXTRA["urls"])
+    prev = prev_pack()
+    print("Mercenary spyware (MVT)...", file=sys.stderr)
+    try:
+        merc_apps, merc_doms, merc_names = build_mercenary()
+    except Exception as e:
+        print(f"  MVT failed, keeping yesterday's: {e}", file=sys.stderr)
+        merc_apps = [x for x in prev.get("stalkerware", []) if x.get("type") == "mercenary"]
+        merc_doms = {x["d"]: {"src": "MVT", "tag": x.get("tag", "spyware")} for x in prev.get("c2", {}).get("domains", []) if x.get("src") == "MVT"}
+        merc_names = prev.get("stats", {}).get("mercenarySets", [])
+    stalk += merc_apps
+    known = {x["d"] for x in c2["domains"]}
+    c2["domains"] += [{"d": d, **v} for d, v in merc_doms.items() if d not in known]
+    print("Phishing domains...", file=sys.stderr)
+    try:
+        phishing = build_phishing()
+    except Exception as e:
+        print(f"  Phishing.Database failed, keeping yesterday's: {e}", file=sys.stderr)
+        phishing = prev.get("phishing") or {}
     # Scam links and numbers reported by Horus Shield users and confirmed by the Horus team in Horus Studio.
     community = {"domains": [], "phones": []}
     cpath = os.path.join(HERE, "community.json")
@@ -463,7 +564,17 @@ def main():
             "oui": "IEEE OUI registry via silverwind/oui-data",
             "malware": "URLhaus + MalwareBazaar (abuse.ch, CC0)",
             "community": "Horus Shield user reports, confirmed by the Horus team",
+            "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
+            "phishing": "Phishing.Database (Phishing-Database/Phishing.Database, MIT)",
         },
+        "stats": {
+            "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
+            "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
+            "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
+            "phishingDomains": phishing.get("n", 0),
+            "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
+        },
+        "phishing": phishing,
         "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
     }
@@ -472,7 +583,8 @@ def main():
     pem = os.environ.get("HORUS_INTEL_KEY", "").encode() or open(a.key, "rb").read()
     open(os.path.join(a.out, "horus-intel.sig"), "w").write(sign(data, pem))
     print(f"OK: {len(data)//1024} KB, KEV apps {len(kev['apps'])}, EOL {len(eol['products'])}, "
-          f"builds {sum(len(v) for v in win['builds'].values())}, drivers {len(drv)}, android KEV {len(kev['android'])}, stalkerware {len(stalk)}, c2 {len(c2['domains'])}d/{len(c2['ips'])}ip, oui {len(oui)}", file=sys.stderr)
+          f"builds {sum(len(v) for v in win['builds'].values())}, drivers {len(drv)}, android KEV {len(kev['android'])}, stalkerware {len(stalk)} (mercenary {len(merc_apps)}), c2 {len(c2['domains'])}d/{len(c2['ips'])}ip, "
+          f"phishing {phishing.get('n', 0)}, oui {len(oui)}", file=sys.stderr)
 
 
 if __name__ == "__main__":

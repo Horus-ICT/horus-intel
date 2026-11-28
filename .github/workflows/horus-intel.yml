@@ -31,6 +31,18 @@ jobs:
           export PREV_PACK=prev-pack.json
           python build_intel.py --out out 2>&1 | tee out-build.log
           cp out-build.log out/build.log
+      - name: Check the pack before publishing
+        run: |
+          python - <<'PY'
+          import json, sys
+          p = json.load(open("out/horus-intel.json", encoding="utf-8"))
+          s = p.get("stats", {})
+          need = {"stalkerware": 50, "c2Domains": 1000, "phishingDomains": 10000}
+          bad = [f"{k}={s.get(k, 0)} (need {v})" for k, v in need.items() if s.get(k, 0) < v]
+          print("stats:", json.dumps(s))
+          if bad:
+              print("::error::Pack looks broken, not publishing: " + ", ".join(bad)); sys.exit(1)
+          PY
       - name: Publish to the "intel" release
         env:
           GH_TOKEN: ${{ github.token }}
