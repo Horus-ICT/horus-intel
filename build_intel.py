@@ -472,6 +472,24 @@ def build_phishing():
     return f
 
 
+def build_popular(top=100_000):
+    """Tranco research list (tranco-list.eu, free with attribution): the most visited domains, as a Bloom filter.
+    Phones use it only to call a site "well known" (with no other warning sign and an old domain); it never hides a warning."""
+    import io, zipfile
+    raw = get("https://tranco-list.eu/top-1m.csv.zip", timeout=240)
+    rows = zipfile.ZipFile(io.BytesIO(raw)).read("top-1m.csv").decode("utf-8", "ignore").splitlines()
+    doms = []
+    for l in rows[:top]:
+        parts = l.split(",")
+        if len(parts) == 2 and "." in parts[1]:
+            doms.append(parts[1].strip().lower())
+    if len(doms) < top // 2:
+        raise RuntimeError(f"only {len(doms)} popular domains")
+    f = bloom(doms)
+    print(f"  Tranco: top {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB", file=sys.stderr)
+    return f
+
+
 def build_oui():
     d = get_json(f"{GH}/silverwind/oui-data/master/index.json", timeout=120)
     out = {}
@@ -539,6 +557,12 @@ def main():
     except Exception as e:
         print(f"  Phishing.Database failed, keeping yesterday's: {e}", file=sys.stderr)
         phishing = prev.get("phishing") or {}
+    print("Popular domains (Tranco)...", file=sys.stderr)
+    try:
+        popular = build_popular()
+    except Exception as e:
+        print(f"  Tranco failed, keeping yesterday's: {e}", file=sys.stderr)
+        popular = prev.get("popular") or {}
     # Scam links and numbers reported by Horus Shield users and confirmed by the Horus team in Horus Studio.
     community = {"domains": [], "phones": []}
     cpath = os.path.join(HERE, "community.json")
@@ -566,15 +590,17 @@ def main():
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
             "phishing": "Phishing.Database (Phishing-Database/Phishing.Database, MIT)",
+            "popular": "Tranco list (tranco-list.eu; Le Pochat et al., NDSS 2019)",
         },
         "stats": {
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
-            "phishingDomains": phishing.get("n", 0),
+            "phishingDomains": phishing.get("n", 0), "popularDomains": popular.get("n", 0),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
         "phishing": phishing,
+        "popular": popular,
         "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
     }
