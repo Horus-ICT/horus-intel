@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -25,12 +26,14 @@ jobs:
         env:
           HORUS_INTEL_KEY: ${{ secrets.HORUS_INTEL_KEY }}
           HORUS_USE_CISA: "1"
+          GITHUB_TOKEN: ${{ github.token }}
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: |
           set -o pipefail
           curl -sSLf -o prev-pack.json https://github.com/${{ github.repository }}/releases/download/intel/horus-intel.json || true
           curl -sSLf -o prev-pack.sig https://github.com/${{ github.repository }}/releases/download/intel/horus-intel.sig || true
-          export PREV_PACK=prev-pack.json PREV_SIG=prev-pack.sig
+          curl -sSLf -o prev-phish-state.json https://github.com/${{ github.repository }}/releases/download/intel/phish-state.json || true
+          export PREV_PACK=prev-pack.json PREV_SIG=prev-pack.sig PHISH_STATE=prev-phish-state.json
           python build_intel.py --out out 2>&1 | tee out-build.log
           cp out-build.log out/build.log
       - name: Check the pack before publishing
@@ -39,7 +42,7 @@ jobs:
           import json, sys
           p = json.load(open("out/horus-intel.json", encoding="utf-8"))
           s = p.get("stats", {})
-          need = {"stalkerware": 50, "c2Domains": 1000, "phishingDomains": 10000}
+          need = {"stalkerware": 50, "c2Domains": 1000, "phishingDomains": 1000}
           bad = [f"{k}={s.get(k, 0)} (need {v})" for k, v in need.items() if s.get(k, 0) < v]
           print("stats:", json.dumps(s))
           if bad:
@@ -50,4 +53,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view intel >/dev/null 2>&1 || gh release create intel --title "Horus threat intel" --notes "Signed pack, rebuilt daily."
-          gh release upload intel out/horus-intel.json out/horus-intel.sig out/build.log --clobber
+          files="out/horus-intel.json out/horus-intel.sig out/build.log"
+          [ -f out/phish-state.json ] && files="$files out/phish-state.json"
+          gh release upload intel $files --clobber
+      - name: Report stale sources
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stale=$(grep '^STALE:' out-build.log || true)
+          [ -z "$stale" ] && exit 0
+          echo "::warning::$stale"
+          title="Threat-intel source is stale"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          body=$(printf 'The daily build on %s reported:\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(date -u +%F)" "$stale" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi

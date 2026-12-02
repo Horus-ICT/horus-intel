@@ -11,7 +11,7 @@ pack that Horus downloads and checks offline:
   * LOLDrivers vulnerable / malicious driver hashes
   * Stalkerware (Echap) and mercenary spyware (MVT indicators: Pegasus, Predator, ...)
   * C2 (ThreatFox), malware URLs and hashes (URLhaus, MalwareBazaar)
-  * Active phishing domains (Phishing.Database) as a compact Bloom filter
+  * Active phishing domains (phishunt.io, Phishing.Database while recent) as a compact Bloom filter
 
 Usage:
   python build_intel.py --out out/ --key keys/horus-intel-private.pem
@@ -471,17 +471,99 @@ def bloom_has(f, item):
     return all(bits[((a + i * b) % m) >> 3] & (1 << (((a + i * b) % m) & 7)) for i in range(k))
 
 
-def build_phishing():
-    """Phishing.Database (MIT): domains confirmed as active phishing, tested daily by its maintainers."""
-    t = get(f"{GH}/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", timeout=240)
-    doms = sorted({l.strip().lower().rstrip(".") for l in (t or b"").decode("utf-8", "ignore").splitlines()
-                   if l.strip() and not l.startswith("#") and "." in l and " " not in l.strip()})
-    if len(doms) < 10000:
+PHISH_KEEP_DAYS = 30     # a domain seen in the fresh feed stays in the filter this long
+PHISHDB_MAX_AGE = 120    # Phishing.Database (stopped updating on 2026-10-02) is dropped once older than this
+STALE_DAYS = 3           # a source older than this is reported (build log line starting "STALE:")
+
+
+def _domains(text):
+    out = set()
+    for l in (text or b"").decode("utf-8", "ignore").splitlines():
+        l = l.strip().lower()
+        if not l or l.startswith("#") or " " in l:
+            continue
+        l = re.sub(r"^[a-z]+://", "", l).split("/")[0].split(":")[0].rstrip(".")
+        if "." in l and re.match(r"^[a-z0-9.\-]+$", l):
+            out.add(l)
+    return out
+
+
+def _last_commit_age(repo, path):
+    """Days since the last commit that touched path, from the GitHub API (None if unknown)."""
+    hdr = dict(UA)
+    if os.environ.get("GITHUB_TOKEN"):
+        hdr["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    try:
+        url = f"https://api.github.com/repos/{repo}/commits?path={path}&per_page=1"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=30) as r:
+            when = json.loads(r.read())[0]["commit"]["committer"]["date"]
+        return (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(when.replace("Z", "+00:00"))).days
+    except Exception as e:
+        print(f"  could not read the age of {repo}/{path}: {e}", file=sys.stderr)
+        return None
+
+
+def load_phish_state(prev):
+    """Domains seen in the fresh feed over the last PHISH_KEEP_DAYS, with the day each was first seen.
+    Kept as a release asset (PHISH_STATE) next to the pack. It is used only when its SHA-256 matches the
+    one recorded in yesterday's pack, and that pack is used only when its signature checks out, so
+    nobody who can upload release files can slip domains in."""
+    path, want = os.environ.get("PHISH_STATE", ""), (prev.get("phishingState") or {}).get("sha256")
+    if not (path and want and os.path.exists(path)):
+        return {}
+    raw = open(path, "rb").read()
+    if hashlib.sha256(raw).hexdigest() != want:
+        print("  phish state ignored: SHA-256 does not match yesterday's signed pack", file=sys.stderr)
+        return {}
+    try:
+        return dict(json.loads(raw.decode("utf-8")).get("domains", {}))
+    except Exception as e:
+        print(f"  phish state ignored: {e}", file=sys.stderr)
+        return {}
+
+
+def build_phishing(prev, out_dir):
+    """Phishing domains as a Bloom filter, from two sources:
+      * phishunt.io (CC0 1.0, rebuilt hourly from Certificate Transparency, Google Safe Browsing, urlscan.io,
+        OpenPhish, PhishTank and TweetFeed). Its feed covers the last 24 hours, so every domain seen is kept
+        for PHISH_KEEP_DAYS in a small state file.
+      * Phishing.Database (MIT), while its last update is younger than PHISHDB_MAX_AGE days.
+    Returns (bloom, info)."""
+    today = dt.date.today().isoformat()
+    cutoff = (dt.date.today() - dt.timedelta(days=PHISH_KEEP_DAYS)).isoformat()
+    state = {d: s for d, s in load_phish_state(prev).items() if s >= cutoff}
+    info = {"sources": {}}
+
+    try:
+        fresh = _domains(get("https://phishunt.io/blocklist/domains.txt", timeout=120))
+    except Exception as e:
+        print(f"  phishunt.io failed: {e}", file=sys.stderr)
+        fresh = set()
+    if len(fresh) < 100:
+        print(f"STALE: phishunt.io gave only {len(fresh)} domains today; keeping the last {PHISH_KEEP_DAYS} days", file=sys.stderr)
+    for d in fresh:
+        state.setdefault(d, today)
+    info["sources"]["phishunt"] = {"today": len(fresh), "kept": len(state)}
+
+    db, age = set(), _last_commit_age("Phishing-Database/Phishing.Database", "phishing-domains-ACTIVE.txt")
+    if age is not None and age > STALE_DAYS:
+        print(f"STALE: Phishing.Database was last updated {age} days ago", file=sys.stderr)
+    if age is None or age <= PHISHDB_MAX_AGE:
+        db = _domains(get(f"{GH}/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", timeout=240))
+    info["sources"]["phishingDatabase"] = {"ageDays": age, "domains": len(db)}
+
+    doms = sorted(set(state) | db)
+    if len(doms) < 1000:
         raise RuntimeError(f"only {len(doms)} phishing domains")
     f = bloom(doms)
     assert all(bloom_has(f, d) for d in doms[:: max(1, len(doms) // 500)])
-    print(f"  Phishing.Database: {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB, k={f['k']}", file=sys.stderr)
-    return f
+
+    raw = json.dumps({"v": 1, "domains": dict(sorted(state.items()))}, separators=(",", ":")).encode("utf-8")
+    open(os.path.join(out_dir, "phish-state.json"), "wb").write(raw)
+    info["state"] = {"sha256": hashlib.sha256(raw).hexdigest(), "n": len(state)}
+    print(f"  Phishing: {len(doms)} domains (phishunt today {len(fresh)}, kept {len(state)}; "
+          f"Phishing.Database {len(db)}, age {age} days), Bloom {f['m'] // 8 // 1024} KB, k={f['k']}", file=sys.stderr)
+    return f, info
 
 
 def build_popular(top=100_000):
@@ -565,10 +647,15 @@ def main():
     c2["domains"] += [{"d": d, **v} for d, v in merc_doms.items() if d not in known]
     print("Phishing domains...", file=sys.stderr)
     try:
-        phishing = build_phishing()
+        phishing, phish_info = build_phishing(prev, a.out)
     except Exception as e:
-        print(f"  Phishing.Database failed, keeping yesterday's: {e}", file=sys.stderr)
+        print(f"STALE: phishing build failed, keeping yesterday's: {e}", file=sys.stderr)
         phishing = prev.get("phishing") or {}
+        phish_info = {"state": prev.get("phishingState") or {}, "sources": {}}
+        # carry yesterday's state file forward unchanged, so its SHA-256 still matches tomorrow
+        sp = os.environ.get("PHISH_STATE", "")
+        if sp and os.path.exists(sp):
+            open(os.path.join(a.out, "phish-state.json"), "wb").write(open(sp, "rb").read())
     print("Popular domains (Tranco)...", file=sys.stderr)
     try:
         popular = build_popular()
@@ -601,17 +688,19 @@ def main():
             "malware": "URLhaus + MalwareBazaar (abuse.ch, CC0)",
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
-            "phishing": "Phishing.Database (Phishing-Database/Phishing.Database, MIT)",
+            "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent",
             "popular": "Tranco list (tranco-list.eu; Le Pochat et al., NDSS 2019)",
         },
         "stats": {
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
-            "phishingDomains": phishing.get("n", 0), "popularDomains": popular.get("n", 0),
+            "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
+            "popularDomains": popular.get("n", 0),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
         "phishing": phishing,
+        "phishingState": phish_info.get("state", {}),
         "popular": popular,
         "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
