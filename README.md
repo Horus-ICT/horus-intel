@@ -14,6 +14,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | CISA KEV (Android, Qualcomm, Mali, Samsung) | Exploited mobile vulnerabilities |
 | ThreatFox + Echap C2 | Command-and-control domains and IPs, compared with the DNS cache and connections |
 | IEEE OUI (silverwind/oui-data) | Vendor names for devices on the home network |
+| phishunt.io (CC0 1.0) + Phishing.Database (MIT) while recent | Phishing domains for the link check (Bloom filter). phishunt's feed covers 24 hours, so each domain is kept 30 days in `phish-state.json`, a release asset whose SHA-256 is recorded in the signed pack |
 | Egyptian banks and wallets list | Detecting fake bank apps installed from outside a store |
 | `community.json` | Scam links and numbers reported by users and approved in Horus Studio |
 
@@ -29,7 +30,9 @@ pip install -r requirements.txt
 python build_intel.py --out out
 ```
 
-The output is `out/horus-intel.json` and `out/horus-intel.sig`.
+The output is `out/horus-intel.json`, `out/horus-intel.sig` and `out/phish-state.json`.
+
+A source that stops updating is reported in the build log as a line starting `STALE:`. The daily workflow turns those lines into a GitHub issue, "Threat-intel source is stale".
 
 ## Daily build on GitHub
 
