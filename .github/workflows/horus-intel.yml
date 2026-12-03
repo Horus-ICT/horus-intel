@@ -65,6 +65,7 @@ jobs:
           [ -z "$stale" ] && exit 0
           echo "::warning::$stale"
           title="Threat-intel source is stale"
-          n=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          # list and match the title exactly: issue search lags behind new issues, which opened a second issue (#7)
+          n=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           body=$(printf 'The daily build on %s reported:\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(date -u +%F)" "$stale" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
           if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
