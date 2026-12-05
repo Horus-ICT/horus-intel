@@ -55,6 +55,8 @@ jobs:
           gh release view intel >/dev/null 2>&1 || gh release create intel --title "Horus threat intel" --notes "Signed pack, rebuilt daily."
           files="out/horus-intel.json out/horus-intel.sig out/build.log"
           [ -f out/phish-state.json ] && files="$files out/phish-state.json"
+          # rebuilt once a month; on other days the pack points at the popular.bin already on the release
+          [ -f out/popular.bin ] && files="$files out/popular.bin"
           gh release upload intel $files --clobber
       - name: Report stale sources
         if: always()

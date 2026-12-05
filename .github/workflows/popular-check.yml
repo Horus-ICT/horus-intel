@@ -1,0 +1,65 @@
+name: Popular-list coverage
+
+# The "popular" list only lets phones call a site "well known". When its source changes, this measures how much
+# of what people actually visit it still covers, against an outside ranking (Tranco), before the change ships.
+# Candidates are lists whose licence allows commercial use: Majestic (CC BY 3.0), Cisco Umbrella (free of charge),
+# Chrome UX Report top origins (CC BY-SA 4.0, via zakird/crux-top-lists).
+on:
+  pull_request:
+    paths: ["build_intel.py", ".github/workflows/popular-check.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the lists
+        run: |
+          curl -sSLf --retry 3 -o majestic.csv https://downloads.majestic.com/majestic_million.csv
+          curl -sSLf --retry 3 -o tranco.zip https://tranco-list.eu/top-1m.csv.zip
+          curl -sSLf --retry 3 -o umbrella.zip https://s3-us-west-1.amazonaws.com/umbrella-static/top-1m.csv.zip
+          curl -sSLf --retry 3 -o crux.csv.gz https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz
+      - name: Measure coverage
+        run: |
+          python3 - <<'PY'
+          import csv, gzip, os, sys, zipfile
+          from urllib.parse import urlsplit
+          def host(x):
+              x = x.strip().lower()
+              if "://" in x: x = urlsplit(x).hostname or ""
+              return x[4:] if x.startswith("www.") else x
+          rows = list(csv.reader(open("majestic.csv", encoding="utf-8", errors="ignore")))
+          col = rows[0].index("Domain")
+          maj = [host(r[col]) for r in rows[1:] if len(r) > col]
+          umb = [host(l.split(",")[1]) for l in zipfile.ZipFile("umbrella.zip").read("top-1m.csv").decode("utf-8", "ignore").splitlines() if "," in l]
+          crux = [host(r[0]) for r in csv.reader(gzip.open("crux.csv.gz", "rt", encoding="utf-8", errors="ignore")) if r and "://" in r[0]]
+          tr = [host(l.split(",")[1]) for l in zipfile.ZipFile("tranco.zip").read("top-1m.csv").decode().splitlines() if "," in l]
+          groups = {
+              "Tranco 1-1,000 (the benchmark's 'top')": tr[:1000],
+              "Tranco 1,001-10,000": tr[1000:10000],
+              "Tranco 10,001-100,000": tr[10000:100000],
+              ".eg sites in Tranco top 1M": [d for d in tr if d.endswith(".eg")],
+          }
+          cands = {
+              "Majestic 100k": set(maj[:100_000]), "Majestic 1M": set(maj),
+              "Umbrella 100k": set(umb[:100_000]), "Umbrella 1M": set(umb),
+              "CrUX 100k": set(crux[:100_000]), "CrUX 1M": set(crux[:1_000_000]),
+              "Majestic 100k + Umbrella 100k": set(maj[:100_000]) | set(umb[:100_000]),
+              "Majestic 100k + CrUX 100k": set(maj[:100_000]) | set(crux[:100_000]),
+              "All three, 100k each": set(maj[:100_000]) | set(umb[:100_000]) | set(crux[:100_000]),
+              "TODAY: Tranco 100k": set(tr[:100_000]),
+              "CrUX 1M + Majestic 100k": set(crux[:1_000_000]) | set(maj[:100_000]),
+              "CrUX 1M + Majestic 200k": set(crux[:1_000_000]) | set(maj[:200_000]),
+              "CrUX 1M + Majestic 1M": set(crux[:1_000_000]) | set(maj),
+          }
+          head = "| candidate | size | " + " | ".join(groups) + " |"
+          out = [head, "|---|---|" + "---|" * len(groups)]
+          for name, s in cands.items():
+              out.append(f"| {name} | {len(s)} | " + " | ".join(f"{100 * sum(d in s for d in ds) / max(1, len(ds)):.1f}%" for ds in groups.values()) + " |")
+          txt = "\n".join([f"rows: Majestic {len(maj)}, Umbrella {len(umb)}, CrUX {len(crux)}, Tranco {len(tr)}", "", *out])
+          print(txt)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("## Popular-list coverage\n\n" + txt + "\n")
+          PY

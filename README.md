@@ -53,3 +53,9 @@ ThreatFox data needs a free key. Create an account at https://auth.abuse.ch, cop
 - ThreatFox: CC0.
 - Echap stalkerware-indicators: CC BY 4.0, credit required.
 - LOLDrivers: check their repository license before commercial use, and credit them.
+- MVT indicators (mvt-project/mvt-indicators): MIT license, Copyright (c) 2022 MVT. The sets inside come from Amnesty International, Citizen Lab, Google, Lookout and others.
+- phishunt.io: CC0 1.0.
+- Phishing.Database (Phishing-Database/Phishing.Database): MIT license.
+- Chrome UX Report (Google): "CrUX datasets by Google are licensed under a Creative Commons Attribution 4.0 International License." Top 1M origins via zakird/crux-top-lists.
+- Majestic Million (majestic.com): CC BY 3.0, credit required.
+- CrUX and Majestic together make the monthly popular.bin (the "popular" list), instead of Tranco, because Tranco's default list mixes in Cloudflare Radar data under CC BY-NC 4.0 (non-commercial only).
