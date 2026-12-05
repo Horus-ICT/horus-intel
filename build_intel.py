@@ -566,21 +566,26 @@ def build_phishing(prev, out_dir):
     return f, info
 
 
-def build_popular(top=100_000):
-    """Tranco research list (tranco-list.eu, free with attribution): the most visited domains, as a Bloom filter.
-    Phones use it only to call a site "well known" (with no other warning sign and an old domain); it never hides a warning."""
-    import io, zipfile
-    raw = get("https://tranco-list.eu/top-1m.csv.zip", timeout=240)
-    rows = zipfile.ZipFile(io.BytesIO(raw)).read("top-1m.csv").decode("utf-8", "ignore").splitlines()
+POPULAR_TOP = 100_000
+
+
+def build_popular(top=POPULAR_TOP):
+    """Majestic Million (majestic.com, CC BY 3.0: free to use, commercial use included, with credit): the most
+    linked-to domains, as a Bloom filter. Replaces the Tranco list, whose default mix includes Cloudflare Radar data
+    under CC BY-NC 4.0 (non-commercial only). Phones use it only to call a site "well known" (with no other warning
+    sign and an old domain); it never hides a warning."""
+    raw = get("https://downloads.majestic.com/majestic_million.csv", timeout=240)
+    rows = raw.decode("utf-8", "ignore").splitlines()
+    col = rows[0].split(",").index("Domain")
     doms = []
-    for l in rows[:top]:
+    for l in rows[1:top + 1]:
         parts = l.split(",")
-        if len(parts) == 2 and "." in parts[1]:
-            doms.append(parts[1].strip().lower())
+        if len(parts) > col and "." in parts[col]:
+            doms.append(parts[col].strip().lower())
     if len(doms) < top // 2:
         raise RuntimeError(f"only {len(doms)} popular domains")
     f = bloom(doms)
-    print(f"  Tranco: top {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB", file=sys.stderr)
+    print(f"  Majestic Million: top {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB", file=sys.stderr)
     return f
 
 
@@ -656,11 +661,11 @@ def main():
         sp = os.environ.get("PHISH_STATE", "")
         if sp and os.path.exists(sp):
             open(os.path.join(a.out, "phish-state.json"), "wb").write(open(sp, "rb").read())
-    print("Popular domains (Tranco)...", file=sys.stderr)
+    print("Popular domains (Majestic Million)...", file=sys.stderr)
     try:
         popular = build_popular()
     except Exception as e:
-        print(f"  Tranco failed, keeping yesterday's: {e}", file=sys.stderr)
+        print(f"  Majestic failed, keeping yesterday's: {e}", file=sys.stderr)
         popular = prev.get("popular") or {}
     # Scam links and numbers reported by Horus Shield users and confirmed by the Horus team in Horus Studio.
     community = {"domains": [], "phones": []}
@@ -689,7 +694,7 @@ def main():
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
             "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent",
-            "popular": "Tranco list (tranco-list.eu; Le Pochat et al., NDSS 2019)",
+            "popular": "Majestic Million (majestic.com, CC BY 3.0)",
         },
         "stats": {
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
