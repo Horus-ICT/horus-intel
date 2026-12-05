@@ -50,6 +50,10 @@ jobs:
               "Majestic 100k + Umbrella 100k": set(maj[:100_000]) | set(umb[:100_000]),
               "Majestic 100k + CrUX 100k": set(maj[:100_000]) | set(crux[:100_000]),
               "All three, 100k each": set(maj[:100_000]) | set(umb[:100_000]) | set(crux[:100_000]),
+              "TODAY: Tranco 100k": set(tr[:100_000]),
+              "CrUX 1M + Majestic 100k": set(crux[:1_000_000]) | set(maj[:100_000]),
+              "CrUX 1M + Majestic 200k": set(crux[:1_000_000]) | set(maj[:200_000]),
+              "CrUX 1M + Majestic 1M": set(crux[:1_000_000]) | set(maj),
           }
           head = "| candidate | size | " + " | ".join(groups) + " |"
           out = [head, "|---|---|" + "---|" * len(groups)]
