@@ -1,0 +1,47 @@
+name: Popular-list coverage
+
+# The "popular" list only lets phones call a site "well known". When its source changes, this measures how much
+# of what people actually visit it still covers, against an outside ranking (Tranco), before the change ships.
+on:
+  pull_request:
+    paths: ["build_intel.py", ".github/workflows/popular-check.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both lists
+        run: |
+          curl -sSLf --retry 3 -o majestic.csv https://downloads.majestic.com/majestic_million.csv
+          curl -sSLf --retry 3 -o tranco.zip https://tranco-list.eu/top-1m.csv.zip
+      - name: Measure coverage
+        run: |
+          python3 - <<'PY'
+          import csv, io, os, sys, zipfile
+          rows = list(csv.reader(open("majestic.csv", encoding="utf-8", errors="ignore")))
+          col = rows[0].index("Domain")
+          maj = [r[col].strip().lower() for r in rows[1:] if len(r) > col]
+          tr = [l.split(",")[1].strip().lower() for l in zipfile.ZipFile("tranco.zip").read("top-1m.csv").decode().splitlines() if "," in l]
+          groups = {
+              "Tranco 1-1,000 (the benchmark's 'top', must be trusted)": tr[:1000],
+              "Tranco 1,001-10,000": tr[1000:10000],
+              "Tranco 10,001-100,000": tr[10000:100000],
+              ".eg sites in Tranco top 1M": [d for d in tr if d.endswith(".eg")],
+          }
+          sizes = [100_000, 200_000, 500_000, 1_000_000]
+          sets = {n: set(maj[:n]) for n in sizes}
+          out = ["| Tranco group | n | " + " | ".join(f"Majestic top {n // 1000}k" for n in sizes) + " |", "|---|---|" + "---|" * len(sizes)]
+          for g, ds in groups.items():
+              out.append(f"| {g} | {len(ds)} | " + " | ".join(f"{100 * sum(d in sets[n] for d in ds) / max(1, len(ds)):.1f}%" for n in sizes) + " |")
+          txt = "\n".join([f"Majestic rows: {len(maj)}, Tranco rows: {len(tr)}", "", *out])
+          print(txt)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("## Popular-list coverage\n\n" + txt + "\n")
+          # the pack uses the top POPULAR_TOP rows; the benchmark needs >= 92% of the top sites trusted
+          top = sum(d in sets[100_000] for d in tr[:1000]) / 10
+          if top < 85:
+              print(f"::error::Majestic top 100k covers only {top}% of Tranco's top 1,000"); sys.exit(1)
+          PY
