@@ -19,7 +19,7 @@ Usage:
 
 Needs: pyyaml, cryptography.
 """
-import argparse, base64, datetime as dt, hashlib, json, math, os, re, sys, time, urllib.request, urllib.error
+import argparse, base64, datetime as dt, gzip, hashlib, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
 
 UA = {"User-Agent": "Horus-Intel-Builder/1.0 (+https://github.com)"}
@@ -566,27 +566,83 @@ def build_phishing(prev, out_dir):
     return f, info
 
 
-POPULAR_TOP = 100_000
+# Phones look up a link's registrable domain, computed like UrlCheck.registrable() in horus-mobile (keep the two in sync).
+POP_SLD = {"com", "co", "net", "org", "gov", "edu", "ac", "sci", "eun", "mil", "info", "name"}
+# UrlCheck.freeHosts in horus-mobile: a site on free hosting is never "well known", however many people visit it.
+FREE_HOSTS = ("web.app", "firebaseapp.com", "pages.dev", "workers.dev", "github.io", "netlify.app", "vercel.app", "blogspot.com", "weebly.com",
+    "wixsite.com", "000webhostapp.com", "glitch.me", "r2.dev", "ngrok-free.app", "ngrok.io", "duckdns.org", "trycloudflare.com", "herokuapp.com",
+    "repl.co", "replit.app", "godaddysites.com", "webflow.io", "square.site", "sites.google.com", "forms.gle", "my.canva.site", "azurefd.net",
+    "azurewebsites.net", "azurestaticapps.net", "gitbook.io", "gitlab.io", "framer.website", "framer.app", "bolt.host", "craftum.io", "dpdns.org",
+    "ccwu.cc", "onrender.com", "fly.dev", "surge.sh", "carrd.co", "mystrikingly.com", "wordpress.com", "jimdosite.com", "weeblysite.com", "ipfs.io",
+    "dweb.link", "w3s.link", "on-fleek.app", "4everland.app", "tilda.ws", "webnode.page", "site123.me", "softr.app", "typedream.app",
+    "firebasestorage.app", "serv00.net", "jimdofree.com", "appspot.com", "hs-sites.com", "hs-sites-eu1.com", "webcindario.com", "genial.ly",
+    "cloudapp.azure.com", "tw1.ru", "pp.ru", "ucoz.net", "narod.ru")
+POPULAR_INLINE = 100_000   # the first part of the list, kept inside the daily pack for app versions that do not read popular.bin
 
 
-def build_popular(top=POPULAR_TOP):
-    """Majestic Million (majestic.com, CC BY 3.0: free to use, commercial use included, with credit): the most
-    linked-to domains, as a Bloom filter. Replaces the Tranco list, whose default mix includes Cloudflare Radar data
-    under CC BY-NC 4.0 (non-commercial only). Phones use it only to call a site "well known" (with no other warning
-    sign and an old domain); it never hides a warning."""
-    raw = get("https://downloads.majestic.com/majestic_million.csv", timeout=240)
-    rows = raw.decode("utf-8", "ignore").splitlines()
-    col = rows[0].split(",").index("Domain")
-    doms = []
-    for l in rows[1:top + 1]:
-        parts = l.split(",")
-        if len(parts) > col and "." in parts[col]:
-            doms.append(parts[col].strip().lower())
-    if len(doms) < top // 2:
-        raise RuntimeError(f"only {len(doms)} popular domains")
+def pop_reg(h):
+    l = [x for x in h.split(".") if x]
+    if len(l) <= 2:
+        return h
+    if len(l[-1]) == 2 and l[-2] in POP_SLD:
+        return ".".join(l[-3:])
+    return l[-2] + "." + l[-1]
+
+
+def popular_domains(crux_csv: str, majestic_csv: str):
+    """Registrable domains of the sites people visit, most visited first: Chrome UX Report top 1M origins (Google, CC BY 4.0,
+    via zakird/crux-top-lists), then the Majestic Million (CC BY 3.0). Both allow commercial use with credit. Tranco is not
+    used: its default list mixes in Cloudflare Radar data under CC BY-NC 4.0 (non-commercial only)."""
+    from urllib.parse import urlsplit
+    out, seen = [], set()
+
+    def add(h):
+        h = (h or "").strip().lower().rstrip(".")
+        if h.startswith("www."):
+            h = h[4:]
+        if "." not in h or h.replace(".", "").isdigit():
+            return
+        if any(h == f or h.endswith("." + f) for f in FREE_HOSTS):
+            return
+        r = pop_reg(h)
+        if r not in seen:
+            seen.add(r)
+            out.append(r)
+    for l in crux_csv.splitlines():
+        o = l.split(",")[0]
+        if "://" in o:
+            add(urlsplit(o).hostname)
+    n_crux = len(out)
+    rows = majestic_csv.splitlines()
+    col = rows[0].split(",").index("Domain") if rows else 0
+    for l in rows[1:]:
+        p = l.split(",")
+        if len(p) > col:
+            add(p[col])
+    return out, n_crux
+
+
+def build_popular(prev, out_dir):
+    """The "popular" list, rebuilt once a month as popular.bin: the raw bits of a Bloom filter (same layout as bloom()).
+    Its month, SHA-256, m, k and n go into the signed pack as popularFile, so a phone downloads it only when it changes
+    and uses it only when the hash matches. Phones use it only to call a site "well known" (with no other warning sign
+    and an old domain); it never hides a warning. Returns (popularFile, inline Bloom for older app versions)."""
+    month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+    meta = prev.get("popularFile") or {}
+    if meta.get("month") == month and meta.get("sha256"):
+        return meta, prev.get("popular") or {}        # this month's popular.bin is already on the release
+    crux = gzip.decompress(get(f"{GH}/zakird/crux-top-lists/main/data/global/current.csv.gz", timeout=240)).decode("utf-8", "ignore")
+    maj = get("https://downloads.majestic.com/majestic_million.csv", timeout=240).decode("utf-8", "ignore")
+    doms, n_crux = popular_domains(crux, maj)
+    if n_crux < 500_000 or len(doms) - n_crux < 100_000:
+        raise RuntimeError(f"too few popular domains (CrUX {n_crux}, Majestic {len(doms) - n_crux})")
     f = bloom(doms)
-    print(f"  Majestic Million: top {len(doms)} domains, Bloom {f['m'] // 8 // 1024} KB", file=sys.stderr)
-    return f
+    raw = base64.b64decode(f["bits"])
+    open(os.path.join(out_dir, "popular.bin"), "wb").write(raw)
+    meta = {"month": month, "sha256": hashlib.sha256(raw).hexdigest(), "m": f["m"], "k": f["k"], "n": f["n"], "bytes": len(raw),
+            "crux": n_crux, "majestic": len(doms) - n_crux}
+    print(f"  popular.bin: {len(doms)} domains (CrUX {n_crux}, Majestic {len(doms) - n_crux}), {len(raw) // 1024} KB, k={f['k']}", file=sys.stderr)
+    return meta, bloom(doms[:POPULAR_INLINE])
 
 
 def build_oui():
@@ -661,12 +717,12 @@ def main():
         sp = os.environ.get("PHISH_STATE", "")
         if sp and os.path.exists(sp):
             open(os.path.join(a.out, "phish-state.json"), "wb").write(open(sp, "rb").read())
-    print("Popular domains (Majestic Million)...", file=sys.stderr)
+    print("Popular domains (CrUX + Majestic, monthly)...", file=sys.stderr)
     try:
-        popular = build_popular()
+        popular_file, popular = build_popular(prev, a.out)
     except Exception as e:
-        print(f"  Majestic failed, keeping yesterday's: {e}", file=sys.stderr)
-        popular = prev.get("popular") or {}
+        print(f"STALE: popular list failed, keeping last month's: {e}", file=sys.stderr)
+        popular_file, popular = prev.get("popularFile") or {}, prev.get("popular") or {}
     # Scam links and numbers reported by Horus Shield users and confirmed by the Horus team in Horus Studio.
     community = {"domains": [], "phones": []}
     cpath = os.path.join(HERE, "community.json")
@@ -694,19 +750,20 @@ def main():
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
             "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent",
-            "popular": "Majestic Million (majestic.com, CC BY 3.0)",
+            "popular": "Chrome UX Report top 1M origins (Google, CC BY 4.0, via zakird/crux-top-lists) + Majestic Million (majestic.com, CC BY 3.0)",
         },
         "stats": {
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
-            "popularDomains": popular.get("n", 0),
+            "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
         "phishing": phishing,
         "phishingState": phish_info.get("state", {}),
         "popular": popular,
+        "popularFile": popular_file,
         "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
     }
