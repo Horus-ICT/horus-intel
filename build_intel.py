@@ -771,6 +771,26 @@ def main():
     open(os.path.join(a.out, "horus-intel.json"), "wb").write(data)
     pem = os.environ.get("HORUS_INTEL_KEY", "").encode() or open(a.key, "rb").read()
     open(os.path.join(a.out, "horus-intel.sig"), "w").write(sign(data, pem))
+    # The phone's part of the pack, in the same shape as Intel.toSubset() in horus-mobile, gzipped and signed on its
+    # own: about a third of the full pack. Phones check this signature over the .gz bytes before decompressing anything.
+    phone = {
+        "generatedAt": pack["generatedAt"],
+        "stalkerware": [{"name": x.get("name", ""), "type": x.get("type", ""), "packages": x.get("packages", []),
+                         "certificates": x.get("certificates", [])} for x in stalk],
+        "c2": c2,
+        "finance_eg": pack["finance_eg"],
+        "android_kev": kev.get("android", []),
+        "malware_urls": mal.get("urls", []),
+        "malware_sha256": mal.get("sha256", []),
+        "phishing": phishing,
+        "popular": popular,
+        "popularFile": popular_file,
+        "community": community,
+    }
+    pz = gzip.compress(json.dumps(phone, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9, mtime=0)
+    open(os.path.join(a.out, "horus-intel-phone.json.gz"), "wb").write(pz)
+    open(os.path.join(a.out, "horus-intel-phone.sig"), "w").write(sign(pz, pem))
+    print(f"  phone pack: {len(pz) // 1024} KB gzipped", file=sys.stderr)
     print(f"OK: {len(data)//1024} KB, KEV apps {len(kev['apps'])}, EOL {len(eol['products'])}, "
           f"builds {sum(len(v) for v in win['builds'].values())}, drivers {len(drv)}, android KEV {len(kev['android'])}, stalkerware {len(stalk)} (mercenary {len(merc_apps)}), c2 {len(c2['domains'])}d/{len(c2['ips'])}ip, "
           f"phishing {phishing.get('n', 0)}, oui {len(oui)}", file=sys.stderr)

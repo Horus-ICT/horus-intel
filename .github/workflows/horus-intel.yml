@@ -47,13 +47,17 @@ jobs:
           print("stats:", json.dumps(s))
           if bad:
               print("::error::Pack looks broken, not publishing: " + ", ".join(bad)); sys.exit(1)
+          import gzip
+          ph = json.loads(gzip.decompress(open("out/horus-intel-phone.json.gz", "rb").read()))
+          if ph.get("generatedAt") != p.get("generatedAt") or len(ph.get("stalkerware", [])) != len(p.get("stalkerware", [])):
+              print("::error::The phone pack does not match the full pack, not publishing"); sys.exit(1)
           PY
       - name: Publish to the "intel" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view intel >/dev/null 2>&1 || gh release create intel --title "Horus threat intel" --notes "Signed pack, rebuilt daily."
-          files="out/horus-intel.json out/horus-intel.sig out/build.log"
+          files="out/horus-intel.json out/horus-intel.sig out/horus-intel-phone.json.gz out/horus-intel-phone.sig out/build.log"
           [ -f out/phish-state.json ] && files="$files out/phish-state.json"
           # rebuilt once a month; on other days the pack points at the popular.bin already on the release
           [ -f out/popular.bin ] && files="$files out/popular.bin"
