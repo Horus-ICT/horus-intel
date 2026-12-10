@@ -59,3 +59,12 @@ ThreatFox data needs a free key. Create an account at https://auth.abuse.ch, cop
 - Chrome UX Report (Google): "CrUX datasets by Google are licensed under a Creative Commons Attribution 4.0 International License." Top 1M origins via zakird/crux-top-lists.
 - Majestic Million (majestic.com): CC BY 3.0, credit required.
 - CrUX and Majestic together make the monthly popular.bin (the "popular" list), instead of Tranco, because Tranco's default list mixes in Cloudflare Radar data under CC BY-NC 4.0 (non-commercial only).
+
+## Control file (Horus Studio)
+
+`control.json` lets the app owner change what phones do without a new version: switch a feature off, ask phones
+older than a version to update, or offer a new update to only part of the phones first. It is edited from Horus
+Studio (owner only). `.github/workflows/control.yml` signs it with the intel key over the prefix
+`horus-control-v1\n` (so it can never pass as a threat pack, or the other way round) and publishes
+`control.json` + `control.sig` to the `intel` release. Only commits by the owner are signed. Phones accept a file
+only if the signature verifies and its `seq` is newer than the last one they accepted. Test: `python test_control.py`.
