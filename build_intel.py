@@ -21,6 +21,7 @@ Needs: pyyaml, cryptography.
 """
 import argparse, base64, datetime as dt, gzip, hashlib, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
+import android_exposure
 
 UA = {"User-Agent": "Horus-Intel-Builder/1.0 (+https://github.com)"}
 GH = "https://raw.githubusercontent.com"
@@ -695,6 +696,27 @@ def main():
     print("Malware URLs / hashes...", file=sys.stderr)
     mal = build_malware(TF_EXTRA["sha256"], TF_EXTRA["urls"])
     prev = prev_pack()
+    print("Android patch levels (OSV) + attestation revocations...", file=sys.stderr)
+    spl_counts, revoked = prev.get("android_spl_counts") or {}, prev.get("attest_revoked") or []
+    try:
+        by_cve, spl_counts = android_exposure.build_spl(get(android_exposure.OSV_ANDROID, timeout=300))
+        n = android_exposure.attach(kev.get("android", []), by_cve)
+        # a known fact from Google's February 2025 bulletin: if this ever fails, the parsing is wrong, not the data
+        assert by_cve.get("CVE-2024-53104", {}).get("spl") == "2025-02-05", "OSV Android parsing check failed"
+        print(f"  {len(by_cve)} CVEs with a patch level, {n} of {len(kev.get('android', []))} exploited Android flaws matched", file=sys.stderr)
+    except Exception as e:
+        print(f"STALE: OSV Android failed, keeping yesterday's patch levels: {e}", file=sys.stderr)
+        old = {k["cve"]: k for k in prev.get("kev", {}).get("android", []) if k.get("spl")}
+        for k in kev.get("android", []):
+            if k["cve"] in old:
+                k["spl"] = old[k["cve"]]["spl"]
+                if old[k["cve"]].get("splPixel"):
+                    k["splPixel"] = True
+    try:
+        revoked = android_exposure.revoked_serials(get_json(android_exposure.ATTEST_STATUS))
+        print(f"  {len(revoked)} revoked attestation certificates", file=sys.stderr)
+    except Exception as e:
+        print(f"STALE: attestation status failed, keeping yesterday's: {e}", file=sys.stderr)
     print("Mercenary spyware (MVT)...", file=sys.stderr)
     try:
         merc_apps, merc_doms, merc_names = build_mercenary()
@@ -750,6 +772,8 @@ def main():
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
             "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent",
+            "android": "OSV Android ecosystem (Android Security Bulletins, Google, CC BY 4.0)",
+            "attestation": "Android key attestation revocation list (android.googleapis.com/attestation/status)",
             "popular": "Chrome UX Report top 1M origins (Google, CC BY 4.0, via zakird/crux-top-lists) + Majestic Million (majestic.com, CC BY 3.0)",
         },
         "stats": {
@@ -766,6 +790,8 @@ def main():
         "popularFile": popular_file,
         "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
+        "android_spl_counts": spl_counts,
+        "attest_revoked": revoked,
     }
     data = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     open(os.path.join(a.out, "horus-intel.json"), "wb").write(data)
@@ -780,6 +806,8 @@ def main():
         "c2": c2,
         "finance_eg": pack["finance_eg"],
         "android_kev": kev.get("android", []),
+        "android_spl_counts": spl_counts,
+        "attest_revoked": revoked,
         "malware_urls": mal.get("urls", []),
         "malware_sha256": mal.get("sha256", []),
         "phishing": phishing,
