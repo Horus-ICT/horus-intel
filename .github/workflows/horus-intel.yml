@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: ["build_intel.py", ".github/workflows/horus-intel.yml"]
+    paths: ["build_intel.py", "android_exposure.py", ".github/workflows/horus-intel.yml"]
 
 permissions:
   contents: write
@@ -22,6 +22,8 @@ jobs:
           python-version: "3.12"
       # exact versions: this job holds the key every phone trusts
       - run: pip install pyyaml==6.0.4 cryptography==50.0.2
+      - name: Offline tests
+        run: python test_android_exposure.py
       - name: Build and sign the pack
         env:
           HORUS_INTEL_KEY: ${{ secrets.HORUS_INTEL_KEY }}
@@ -47,6 +49,11 @@ jobs:
           print("stats:", json.dumps(s))
           if bad:
               print("::error::Pack looks broken, not publishing: " + ", ".join(bad)); sys.exit(1)
+          ak = p.get("kev", {}).get("android", [])
+          spl = sum(1 for k in ak if k.get("spl"))
+          print(f"exploited Android flaws with a patch level: {spl}/{len(ak)}; revoked attestation certs: {len(p.get('attest_revoked', []))}")
+          if spl < 20:
+              print("::warning::Few exploited Android flaws have a patch level; phones fall back to the date rule")
           import gzip
           ph = json.loads(gzip.decompress(open("out/horus-intel-phone.json.gz", "rb").read()))
           if ph.get("generatedAt") != p.get("generatedAt") or len(ph.get("stalkerware", [])) != len(p.get("stalkerware", [])):
