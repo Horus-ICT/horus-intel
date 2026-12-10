@@ -1,0 +1,56 @@
+name: Horus Shield control file
+
+# Signs control.json (edited from Horus Studio by the owner) and publishes it to the "intel" release, where phones
+# read it every 30 minutes. Only the owner's own changes are signed. Pull requests only run the offline test.
+on:
+  push:
+    branches: [main]
+    paths: ["control.json", "sign_control.py", ".github/workflows/control.yml"]
+  pull_request:
+    paths: ["control.json", "sign_control.py", "test_control.py", ".github/workflows/control.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: control
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      # exact version: this job holds the key every phone trusts
+      - run: pip install cryptography==50.0.2
+      - name: Offline test
+        run: python test_control.py
+      - name: Only the owner may change what phones do
+        if: github.event_name != 'pull_request'
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGER: ${{ github.triggering_actor }}
+        run: |
+          owners=" medhatsaif010 "
+          for who in "$ACTOR" "$TRIGGER"; do
+            case "$owners" in *" $(echo "$who" | tr 'A-Z' 'a-z') "*) ;; *) echo "::error::$who is not the owner; control.json was not signed"; exit 1;; esac
+          done
+      - name: Sign
+        if: github.event_name != 'pull_request'
+        env:
+          HORUS_INTEL_KEY: ${{ secrets.HORUS_INTEL_KEY }}
+        run: |
+          curl -sSLf -o prev-control.json https://github.com/${{ github.repository }}/releases/download/intel/control.json || true
+          python sign_control.py --out out --prev prev-control.json
+      - name: Publish to the "intel" release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view intel >/dev/null 2>&1 || gh release create intel --title "Horus threat intel" --notes "Signed pack, rebuilt daily."
+          # signature first is not enough on its own (a phone could fetch between the two): phones drop a pair that does not verify and try again later
+          gh release upload intel out/control.json out/control.sig --clobber
