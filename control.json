@@ -1,6 +1,6 @@
 {
   "off": [],
-  "minVersion": 12,
+  "minVersion": 19,
   "rollout": null,
   "note": "Edited from Horus Studio (owner only). Signed by .github/workflows/control.yml."
 }
