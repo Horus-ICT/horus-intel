@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Schema and safety validation for community.json and windows-builds-seed.json."""
+
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+PHONE_RE = re.compile(r"^\+?\d{7,15}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+BUILD_RE = re.compile(r"^\d{5}$")
+
+
+def check_community(data: dict) -> None:
+    assert isinstance(data, dict), "community.json must be an object"
+    assert set(data.keys()) <= {"domains", "phones"}, f"unexpected keys: {set(data.keys())}"
+
+    domains = data.get("domains", [])
+    assert isinstance(domains, list), "domains must be a list"
+    seen_d = set()
+    for row in domains:
+        assert isinstance(row, dict), f"domain entry must be object: {row}"
+        d = row.get("d", "")
+        assert isinstance(d, str) and DOMAIN_RE.match(d.lower()), f"invalid domain: {d!r}"
+        assert d.lower() not in seen_d, f"duplicate domain: {d}"
+        seen_d.add(d.lower())
+        if "at" in row:
+            assert isinstance(row["at"], str) and DATE_RE.match(row["at"]), f"bad date: {row['at']!r}"
+
+    phones = data.get("phones", [])
+    assert isinstance(phones, list), "phones must be a list"
+    seen_p = set()
+    for row in phones:
+        assert isinstance(row, dict), f"phone entry must be object: {row}"
+        p = row.get("p", "")
+        assert isinstance(p, str) and PHONE_RE.match(p), f"invalid phone: {p!r}"
+        assert p not in seen_p, f"duplicate phone: {p}"
+        seen_p.add(p)
+        if "at" in row:
+            assert isinstance(row["at"], str) and DATE_RE.match(row["at"]), f"bad date: {row['at']!r}"
+
+
+def check_windows_seed(data: dict) -> None:
+    assert isinstance(data, dict) and data, "windows-builds-seed.json must be a non-empty object"
+    for build, rows in data.items():
+        if build.startswith("_"):
+            continue
+        assert BUILD_RE.match(build), f"invalid Windows build key: {build!r}"
+        assert isinstance(rows, list) and rows, f"build {build} must have a non-empty list"
+        for row in rows:
+            assert isinstance(row, dict), f"invalid row in {build}: {row}"
+            assert isinstance(row.get("ubr"), int) and row["ubr"] >= 0, f"bad ubr in {build}: {row}"
+            assert isinstance(row.get("date"), str) and DATE_RE.match(row["date"]), f"bad date in {build}: {row}"
+
+
+def main() -> int:
+    comm = json.loads((ROOT / "community.json").read_text(encoding="utf-8"))
+    check_community(comm)
+    seed = json.loads((ROOT / "windows-builds-seed.json").read_text(encoding="utf-8"))
+    check_windows_seed(seed)
+    print(f"ok - community.json ({len(comm.get('domains', []))} domains, {len(comm.get('phones', []))} phones) and windows-builds-seed.json valid")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
