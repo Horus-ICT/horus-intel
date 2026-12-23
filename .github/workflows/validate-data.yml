@@ -2,10 +2,10 @@ name: Validate intel data
 
 on:
   pull_request:
-    paths: ["community.json", "windows-builds-seed.json", "test_data.py", ".github/workflows/validate-data.yml"]
+    paths: ["community.json", "app_floors.json", "windows-builds-seed.json", "test_data.py", ".github/workflows/validate-data.yml"]
   push:
     branches: [main]
-    paths: ["community.json", "windows-builds-seed.json", "test_data.py"]
+    paths: ["community.json", "app_floors.json", "windows-builds-seed.json", "test_data.py"]
   workflow_dispatch: {}
 
 permissions:

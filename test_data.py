@@ -55,7 +55,24 @@ def check_windows_seed(data: dict) -> None:
             assert isinstance(row.get("date"), str) and DATE_RE.match(row["date"]), f"bad date in {build}: {row}"
 
 
+def check_app_floors(data: dict) -> None:
+    """A wrong entry here warns everyone who has the app, so every one needs a source, and "exploited" a strong one."""
+    seen = set()
+    for x in data["apps"]:
+        assert set(x) <= {"pkg", "min", "fixed", "ref", "smsOnly", "zeroClick", "exploited", "source"}, f"unknown field: {x}"
+        assert re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) and x["pkg"] not in seen, f"bad or repeated package: {x}"
+        seen.add(x["pkg"])
+        assert type(x["min"]) is int and x["min"] > 0, f"min must be a versionCode: {x}"
+        assert re.fullmatch(r"\d{4}-\d{2}(-\d{2})?", x["fixed"]) and x["ref"], f"fixed and ref are needed: {x}"
+        assert x["source"].startswith("https://"), f"a source is needed: {x}"
+        assert all(type(x.get(k, False)) is bool for k in ("smsOnly", "zeroClick", "exploited")), f"flags are true or false: {x}"
+        assert not x.get("exploited") or re.search(r"cisa\.gov|google\.com|android\.com", x["source"]), f"exploited needs CISA or Google as its source: {x}"
+
+
 def main() -> int:
+    floors = json.loads((ROOT / "app_floors.json").read_text(encoding="utf-8"))
+    check_app_floors(floors)
+    print(f"ok - app_floors.json ({len(floors['apps'])} apps)")
     comm = json.loads((ROOT / "community.json").read_text(encoding="utf-8"))
     check_community(comm)
     seed = json.loads((ROOT / "windows-builds-seed.json").read_text(encoding="utf-8"))
