@@ -575,6 +575,19 @@ def crux_hosts():
     return out
 
 
+def community_file():
+    try:
+        return json.load(open(os.path.join(HERE, "community.json"), encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def confirmed_lookalikes():
+    """Addresses from brand_watch.py that the owner confirmed in Studio. No user reported them, so they join the phishing
+    list; "Horus Shield users reported this site" would not be true."""
+    return _domains("\n".join(str(x.get("d", "")) for x in community_file().get("domains", []) if x.get("src") == "watch").encode())
+
+
 def build_phishing(prev, out_dir):
     """Phishing domains as a Bloom filter, from three sources:
       * phishunt.io (CC0 1.0, rebuilt hourly from Certificate Transparency, Google Safe Browsing, urlscan.io,
@@ -619,7 +632,8 @@ def build_phishing(prev, out_dir):
         print(f"STALE: destroylist failed: {e}", file=sys.stderr)
     info["sources"]["destroylist"] = {"domains": len(ds)}
 
-    doms = sorted(set(state) | db | ds)
+    own = confirmed_lookalikes()
+    doms = sorted(set(state) | db | ds | own)
     before = int((prev.get("phishing") or {}).get("n") or 0)
     if len(doms) < 1000:
         raise RuntimeError(f"only {len(doms)} phishing domains")
@@ -820,7 +834,7 @@ def main():
     if os.path.exists(cpath):
         try:
             c = json.load(open(cpath, encoding="utf-8"))
-            community["domains"] = [{"d": str(x["d"]).lower()} for x in c.get("domains", []) if "." in str(x.get("d", ""))]
+            community["domains"] = [{"d": str(x["d"]).lower()} for x in c.get("domains", []) if "." in str(x.get("d", "")) and x.get("src") != "watch"]
             community["phones"] = [{"p": str(x["p"])} for x in c.get("phones", []) if str(x.get("p", "")).isdigit()]
         except Exception as e:
             print(f"community.json ignored: {e}", file=sys.stderr)

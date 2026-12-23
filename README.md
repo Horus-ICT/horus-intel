@@ -47,7 +47,7 @@ If a source really became smaller, run the workflow by hand with `accept_drop`. 
 
 ## Brand watch
 
-`brand_watch.py` reads the domains registered in the last ten days (WhoisDS free list, via cenk/nrd) and writes the ones that resemble a brand in `eg_brands.json` to `brand-watch.json` on the release. They are unreviewed candidates: only an address the owner confirms in Horus Studio is added to `community.json`.
+`brand_watch.py` reads the domains registered in the last ten days (WhoisDS free list, via cenk/nrd) and writes the ones that resemble a brand in `eg_brands.json` to `brand-watch.json` on the release. They are unreviewed candidates: only an address the owner confirms in Horus Studio is added to `community.json`, with `"src": "watch"`, and it joins the phishing list, because no user reported it.
 
 ## Daily build on GitHub
 

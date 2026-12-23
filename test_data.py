@@ -25,6 +25,7 @@ def check_community(data: dict) -> None:
         assert isinstance(d, str) and DOMAIN_RE.match(d.lower()), f"invalid domain: {d!r}"
         assert d.lower() not in seen_d, f"duplicate domain: {d}"
         seen_d.add(d.lower())
+        assert row.get("src", "watch") == "watch", f"unknown source: {row}"
         if "at" in row:
             assert isinstance(row["at"], str) and DATE_RE.match(row["at"]), f"bad date: {row['at']!r}"
 

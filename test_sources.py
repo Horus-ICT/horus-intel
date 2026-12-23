@@ -35,6 +35,11 @@ ok("all parts of the split list and the second list are read")
 assert b.bloom_has(f, "scam.pages.dev") and not any(b.bloom_has(f, d) for d in ("telegram.im", "pages.dev", "www.known.com", "moi.gov.eg"))
 ok("popular sites, hosting platforms and gov.eg never come in from the second list")
 
+b.community_file = lambda: {"domains": [{"d": "cibeg-login.example", "src": "watch"}, {"d": "reported.example"}]}
+(f, _), log = run(good); assert b.bloom_has(f, "cibeg-login.example") and not b.bloom_has(f, "reported.example")
+b.community_file = lambda: {}
+ok("a look-alike confirmed in Studio joins the phishing list")
+
 moved = {k: v for k, v in good.items() if "ACTIVE" not in k}
 r, log = run(moved, {"phishing": {"n": 394_010}})
 assert isinstance(r, Exception) and "fell from 394010" in str(r) and "STALE: Phishing.Database failed" in log
