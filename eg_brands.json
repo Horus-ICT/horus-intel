@@ -1,0 +1,24 @@
+{
+  "_": "Egyptian brands that scam pages imitate. official: their real domains (never flagged). names: distinctive, enough on their own. short: need a lure word next to them. not: unrelated words that contain the name.",
+  "brands": [
+    {"brand": "InstaPay", "official": ["instapay.eg", "instapay.com.eg"], "names": ["instapayeg", "instapayegypt", "egyptinstapay"], "short": ["instapay", "ipn"]},
+    {"brand": "Vodafone Cash", "official": ["vodafone.com.eg", "vodafone.com"], "names": ["vodafonecash", "vodafoneegypt", "vfcash"], "short": ["vodafone"]},
+    {"brand": "Orange Cash", "official": ["orange.eg", "orange.com"], "names": ["orangecash", "orangeegypt", "orangemoneyeg"]},
+    {"brand": "e& Cash", "official": ["etisalat.eg", "etisalat.com.eg", "eand.com.eg", "eand.com"], "names": ["etisalatcash", "etisalategypt", "eandcash", "eandegypt"], "short": ["etisalat"]},
+    {"brand": "WE", "official": ["te.eg", "tedata.net", "tedata.net.eg"], "names": ["wepayegypt", "telecomegypt"], "short": ["tedata"]},
+    {"brand": "Fawry", "official": ["fawry.com", "fawrypay.com", "myfawry.com", "atfawry.com"], "names": ["fawrypay", "myfawry", "fawryegypt"], "short": ["fawry"]},
+    {"brand": "Meeza", "official": ["meeza.eg", "meezadigital.com.eg"], "names": ["meezadigital", "meezacard", "meezaegypt"]},
+    {"brand": "Telda", "official": ["telda.app"], "names": ["teldaapp", "teldacard", "teldaegypt"], "short": ["telda"]},
+    {"brand": "valU", "official": ["valu.com.eg"], "names": ["valuegypt"], "short": []},
+    {"brand": "Khazna", "official": ["khazna.app"], "names": ["khaznaapp", "khaznaegypt"], "short": ["khazna"]},
+    {"brand": "National Bank of Egypt", "official": ["nbe.com.eg", "alahlynet.com.eg"], "names": ["alahlynet", "nbeegypt", "alahlybank", "bankalahly", "ahlybank", "nationalbankofegypt"], "short": ["nbe", "alahly"]},
+    {"brand": "Banque Misr", "official": ["banquemisr.com"], "names": ["banquemisr", "bankmisr", "banquemasr", "bmonlineegypt"]},
+    {"brand": "CIB", "official": ["cibeg.com"], "names": ["cibeg", "cibegypt"], "short": ["cib"], "not": ["cibegin"]},
+    {"brand": "Banque du Caire", "official": ["bdc.com.eg", "bdconline.com.eg", "banqueducaire.com"], "names": ["banqueducaire", "bankducaire"], "short": ["bdc"]},
+    {"brand": "AlexBank", "official": ["alexbank.com"], "names": ["alexbank", "bankofalexandria"], "not": ["alexbanks"]},
+    {"brand": "QNB Egypt", "official": ["qnb.com.eg", "qnbalahli.com", "qnb.com"], "names": ["qnbalahli", "qnbegypt"]},
+    {"brand": "AAIB", "official": ["aaib.com"], "names": ["aaibegypt", "aaibbank"]},
+    {"brand": "Egypt Post", "official": ["egyptpost.gov.eg", "egyptpost.com.eg", "egyptpost.org"], "names": ["egyptpost", "postegypt"]},
+    {"brand": "Government services", "official": ["gov.eg"], "names": ["digitalegypt", "egyptgov", "govegypt", "misrdigital", "tamween", "tamwin", "takafulkarama"]}
+  ]
+}

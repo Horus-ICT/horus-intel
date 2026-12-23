@@ -1,0 +1,36 @@
+name: Source tests
+
+# Runs on every pull request that touches the builder: the offline tests, then the real sources (no key, nothing published).
+on:
+  pull_request:
+    paths: ["build_intel.py", "check_pack.py", "brand_watch.py", "eg_brands.json", "test_sources.py", ".github/workflows/test-sources.yml", ".github/workflows/horus-intel.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml==6.0.4
+      - run: python test_sources.py
+      - name: The real sources give what the pack needs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os, tempfile, build_intel as b, check_pack as c
+          f, info = b.build_phishing({}, tempfile.mkdtemp())
+          print(f["n"], info["sources"])
+          assert f["n"] >= c.FLOOR["phishingDomains"] and all(v.get("domains", v.get("today")) for v in info["sources"].values()), "a source gave nothing"
+          PY
+          python brand_watch.py /tmp/brand-watch.json
+          cat /tmp/brand-watch.json

@@ -14,7 +14,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | CISA KEV (Android, Qualcomm, Mali, Samsung) | Exploited mobile vulnerabilities |
 | ThreatFox + Echap C2 | Command-and-control domains and IPs, compared with the DNS cache and connections |
 | IEEE OUI (silverwind/oui-data) | Vendor names for devices on the home network |
-| phishunt.io (CC0 1.0) + Phishing.Database (MIT) while recent | Phishing domains for the link check (Bloom filter). phishunt's feed covers 24 hours, so each domain is kept 30 days in `phish-state.json`, a release asset whose SHA-256 is recorded in the signed pack |
+| phishunt.io (CC0 1.0) + Phishing.Database (MIT) while recent + destroylist (MIT, live primary list without popular sites) | Phishing domains for the link check (Bloom filter). phishunt's feed covers 24 hours, so each domain is kept 30 days in `phish-state.json`, a release asset whose SHA-256 is recorded in the signed pack |
 | Egyptian banks and wallets list | Detecting fake bank apps installed from outside a store |
 | `community.json` | Scam links and numbers reported by users and approved in Horus Studio |
 
@@ -32,7 +32,22 @@ python build_intel.py --out out
 
 The output is `out/horus-intel.json`, `out/horus-intel.sig` and `out/phish-state.json`.
 
-A source that stops updating is reported in the build log as a line starting `STALE:`. The daily workflow turns those lines into a GitHub issue, "Threat-intel source is stale".
+A source that stops updating, moves or breaks is reported in the build log as a line starting `STALE:`. The daily workflow turns those lines into a GitHub issue, "Threat-intel source is stale".
+
+## When a source breaks
+
+On 2026-12-22 Phishing.Database split its file. The old address answered 404, the builder read that as an empty list, and the pack went from 394,010 phishing domains to 1,332 without a warning. Since then:
+
+1. A missing file is an error (`must_get`), never an empty list.
+2. Phishing domains come from three sources, so one can fail alone. If the total falls by more than half, yesterday's list is kept.
+3. `check_pack.py` stops a pack when any counter is under its floor or fell by half. Phones keep the last good pack.
+4. Every run publishes `intel-status.json`, also when it fails. The hourly health check in horus-mobile reads it, and separately checks the published pack's own numbers.
+
+If a source really became smaller, run the workflow by hand with `accept_drop`. `python test_sources.py` replays the failure.
+
+## Brand watch
+
+`brand_watch.py` reads the domains registered in the last ten days (WhoisDS free list, via cenk/nrd) and writes the ones that resemble a brand in `eg_brands.json` to `brand-watch.json` on the release. They are unreviewed candidates: only an address the owner confirms in Horus Studio is added to `community.json`.
 
 ## Daily build on GitHub
 
@@ -56,6 +71,8 @@ ThreatFox data needs a free key. Create an account at https://auth.abuse.ch, cop
 - MVT indicators (mvt-project/mvt-indicators): MIT license, Copyright (c) 2022 MVT. The sets inside come from Amnesty International, Citizen Lab, Google, Lookout and others.
 - phishunt.io: CC0 1.0.
 - Phishing.Database (Phishing-Database/Phishing.Database): MIT license.
+- destroylist (phishdestroy/destroylist): MIT license, Copyright (c) 2019 PhishDestroy.
+- New domains (cenk/nrd, from whoisds.com): read only to look for brand look-alikes; the list itself is not republished.
 - Chrome UX Report (Google): "CrUX datasets by Google are licensed under a Creative Commons Attribution 4.0 International License." Top 1M origins via zakird/crux-top-lists.
 - Majestic Million (majestic.com): CC BY 3.0, credit required.
 - CrUX and Majestic together make the monthly popular.bin (the "popular" list), instead of Tranco, because Tranco's default list mixes in Cloudflare Radar data under CC BY-NC 4.0 (non-commercial only).
