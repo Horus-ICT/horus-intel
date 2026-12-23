@@ -1,0 +1,15 @@
+{
+  "_": "Apps that open content from strangers, and the oldest version without a published flaw. min: versionCode. fixed: when the fix came out. ref: who described it. smsOnly: counts only when it is the phone's SMS app. zeroClick: needs no tap. exploited: used in real attacks (makes the phone's verdict 'exposed', so add it only with a source such as CISA KEV).",
+  "apps": [
+    {
+      "pkg": "com.google.android.apps.messaging",
+      "min": 328483000,
+      "fixed": "2026-11",
+      "ref": "towerofhanoi.it, 2026-12-21",
+      "smsOnly": true,
+      "zeroClick": true,
+      "exploited": false,
+      "source": "https://towerofhanoi.it/writeups/google-messages-rcs-rce/"
+    }
+  ]
+}

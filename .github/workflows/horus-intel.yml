@@ -11,7 +11,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ["build_intel.py", "android_exposure.py", "check_pack.py", "brand_watch.py", "eg_brands.json", ".github/workflows/horus-intel.yml"]
+    paths: ["build_intel.py", "android_exposure.py", "check_pack.py", "brand_watch.py", "eg_brands.json", "app_floors.json", ".github/workflows/horus-intel.yml"]
 
 permissions:
   contents: write

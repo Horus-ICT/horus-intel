@@ -748,6 +748,16 @@ FINANCE_EG = [
 ]
 
 
+def app_floors():
+    """app_floors.json, reviewed by hand: the fields phones read (Doors.kt in horus-mobile). A broken file stops the build."""
+    out = []
+    for x in json.load(open(os.path.join(HERE, "app_floors.json"), encoding="utf-8"))["apps"]:
+        if not re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) or not isinstance(x["min"], int) or x["min"] <= 0:
+            raise RuntimeError(f"app_floors.json: bad entry {x}")
+        out.append({k: x[k] for k in ("pkg", "min", "fixed", "ref", "smsOnly", "zeroClick", "exploited") if k in x})
+    return out
+
+
 # --------------------------------------------------------------------- sign
 def sign(data: bytes, pem: bytes) -> str:
     from cryptography.hazmat.primitives import hashes, serialization
@@ -877,6 +887,7 @@ def main():
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
         "android_spl_counts": spl_counts,
         "attest_revoked": revoked,
+        "app_floors": app_floors(),
     }
     data = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     open(os.path.join(a.out, "horus-intel.json"), "wb").write(data)
@@ -893,6 +904,7 @@ def main():
         "android_kev": kev.get("android", []),
         "android_spl_counts": spl_counts,
         "attest_revoked": revoked,
+        "app_floors": pack["app_floors"],
         "malware_urls": mal.get("urls", []),
         "malware_sha256": mal.get("sha256", []),
         "phishing": phishing,
