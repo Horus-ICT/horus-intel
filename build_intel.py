@@ -44,6 +44,16 @@ def get(url, timeout=120, tries=3):
     raise RuntimeError(f"GET {url} failed: {last}")
 
 
+def must_get(url, **kw):
+    """Like get(), but a missing file is an error. A source that moved must never look like an empty list: on 2026-12-22
+    Phishing.Database split its file, the old address answered 404, and the pack went from 394,010 phishing domains to
+    1,332 without a word."""
+    b = get(url, **kw)
+    if not b:
+        raise RuntimeError(f"GET {url}: the file is missing or empty (moved?)")
+    return b
+
+
 def get_json(url, **kw):
     b = get(url, **kw)
     return None if b is None else json.loads(b.decode("utf-8-sig"))
@@ -473,7 +483,10 @@ def bloom_has(f, item):
 
 
 PHISH_KEEP_DAYS = 30     # a domain seen in the fresh feed stays in the filter this long
-PHISHDB_MAX_AGE = 120    # Phishing.Database (stopped updating on 2026-10-02) is dropped once older than this
+PHISHDB_MAX_AGE = 120    # Phishing.Database is dropped once its last update is older than this
+PHISHDB_MIN = 100_000    # fewer than this from Phishing.Database means its files moved or broke (392,746 on 2026-12-21)
+DESTROY_MIN = 30_000     # the same for destroylist (128,959 on 2026-12-23)
+MAX_DROP = 0.5           # a pack that loses more than this share of yesterday's phishing domains is not built
 STALE_DAYS = 3           # a source older than this is reported (build log line starting "STALE:")
 
 
@@ -523,13 +536,68 @@ def load_phish_state(prev):
         return {}
 
 
+PHISHDB = "Phishing-Database/Phishing.Database"
+DESTROY = "phishdestroy/destroylist"
+
+
+def phishdb_domains():
+    """(domains, age in days) of Phishing.Database (MIT). Its active list is cut into numbered files, named in a manifest."""
+    base = f"{GH}/{PHISHDB}/master/phishing-domains-ACTIVE/"
+    names = [n.strip() for n in must_get(base + "phishing-domains-ACTIVE.manifest.txt").decode("utf-8", "ignore").splitlines() if n.strip()]
+    bad = [n for n in names if not re.fullmatch(r"phishing-domains-ACTIVE\d{1,3}\.txt", n)]
+    if bad or not names:
+        raise RuntimeError(f"Phishing.Database manifest is not what it was: {(bad or ['empty'])[0][:80]}")
+    out = set()
+    for n in dict.fromkeys(names):
+        out |= _domains(must_get(base + n, timeout=240))
+    if len(out) < PHISHDB_MIN:
+        raise RuntimeError(f"Phishing.Database gave only {len(out)} domains")
+    return out, _last_commit_age(PHISHDB, "phishing-domains-ACTIVE")
+
+
+def destroylist_domains(popular=None):
+    """destroylist (MIT): its own reviewed list, only the domains that still resolve. The much bigger community list beside it
+    is not used: it carries whole hosting platforms and tedata.net.eg. A site many people visit is left out (433 of
+    128,959 on 2026-12-23, such as telegram.im): one wrong warning about a site people know costs more trust than it saves."""
+    out = _domains(must_get(f"{GH}/{DESTROY}/main/dns/active_domains.txt", timeout=240))
+    if len(out) < DESTROY_MIN:
+        raise RuntimeError(f"destroylist gave only {len(out)} domains")
+    bare = lambda d: d[4:] if d.startswith("www.") else d
+    return {d for d in out if bare(d) not in (popular or ()) and bare(d) not in FREE_HOSTS and not d.endswith(".gov.eg")}
+
+
+def crux_hosts():
+    from urllib.parse import urlsplit
+    t = gzip.decompress(must_get(f"{GH}/zakird/crux-top-lists/main/data/global/current.csv.gz", timeout=240)).decode("utf-8", "ignore")
+    out = {(urlsplit(l.split(",")[0]).hostname or "").removeprefix("www.") for l in t.splitlines() if "://" in l}
+    if len(out) < 500_000:
+        raise RuntimeError(f"CrUX gave only {len(out)} sites")
+    return out
+
+
+def community_file():
+    try:
+        return json.load(open(os.path.join(HERE, "community.json"), encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def confirmed_lookalikes():
+    """Addresses from brand_watch.py that the owner confirmed in Studio. No user reported them, so they join the phishing
+    list; "Horus Shield users reported this site" would not be true."""
+    return _domains("\n".join(str(x.get("d", "")) for x in community_file().get("domains", []) if x.get("src") == "watch").encode())
+
+
 def build_phishing(prev, out_dir):
-    """Phishing domains as a Bloom filter, from two sources:
+    """Phishing domains as a Bloom filter, from three sources:
       * phishunt.io (CC0 1.0, rebuilt hourly from Certificate Transparency, Google Safe Browsing, urlscan.io,
         OpenPhish, PhishTank and TweetFeed). Its feed covers the last 24 hours, so every domain seen is kept
         for PHISH_KEEP_DAYS in a small state file.
       * Phishing.Database (MIT), while its last update is younger than PHISHDB_MAX_AGE days.
-    Returns (bloom, info)."""
+      * destroylist (MIT), its live primary list without popular sites.
+    One source may fail: the other two still make a pack, and a STALE line says so. If the total then falls by more than
+    MAX_DROP from yesterday's, this raises and main() keeps yesterday's filter. ACCEPT_DROP=1 (the workflow's own
+    input) is how the owner says a smaller list is right. Returns (bloom, info)."""
     today = dt.date.today().isoformat()
     cutoff = (dt.date.today() - dt.timedelta(days=PHISH_KEEP_DAYS)).isoformat()
     state = {d: s for d, s in load_phish_state(prev).items() if s >= cutoff}
@@ -546,16 +614,31 @@ def build_phishing(prev, out_dir):
         state.setdefault(d, today)
     info["sources"]["phishunt"] = {"today": len(fresh), "kept": len(state)}
 
-    db, age = set(), _last_commit_age("Phishing-Database/Phishing.Database", "phishing-domains-ACTIVE.txt")
-    if age is not None and age > STALE_DAYS:
-        print(f"STALE: Phishing.Database was last updated {age} days ago", file=sys.stderr)
-    if age is None or age <= PHISHDB_MAX_AGE:
-        db = _domains(get(f"{GH}/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", timeout=240))
+    db, age = set(), None
+    try:
+        db, age = phishdb_domains()
+        if age is not None and age > STALE_DAYS:
+            print(f"STALE: Phishing.Database was last updated {age} days ago", file=sys.stderr)
+        if age is not None and age > PHISHDB_MAX_AGE:
+            db = set()
+    except Exception as e:
+        print(f"STALE: Phishing.Database failed: {e}", file=sys.stderr)
     info["sources"]["phishingDatabase"] = {"ageDays": age, "domains": len(db)}
 
-    doms = sorted(set(state) | db)
+    ds = set()
+    try:
+        ds = destroylist_domains(crux_hosts())
+    except Exception as e:
+        print(f"STALE: destroylist failed: {e}", file=sys.stderr)
+    info["sources"]["destroylist"] = {"domains": len(ds)}
+
+    own = confirmed_lookalikes()
+    doms = sorted(set(state) | db | ds | own)
+    before = int((prev.get("phishing") or {}).get("n") or 0)
     if len(doms) < 1000:
         raise RuntimeError(f"only {len(doms)} phishing domains")
+    if len(doms) < before * (1 - MAX_DROP) and os.environ.get("ACCEPT_DROP") != "1":
+        raise RuntimeError(f"phishing domains fell from {before} to {len(doms)}")
     f = bloom(doms)
     assert all(bloom_has(f, d) for d in doms[:: max(1, len(doms) // 500)])
 
@@ -563,7 +646,7 @@ def build_phishing(prev, out_dir):
     open(os.path.join(out_dir, "phish-state.json"), "wb").write(raw)
     info["state"] = {"sha256": hashlib.sha256(raw).hexdigest(), "n": len(state)}
     print(f"  Phishing: {len(doms)} domains (phishunt today {len(fresh)}, kept {len(state)}; "
-          f"Phishing.Database {len(db)}, age {age} days), Bloom {f['m'] // 8 // 1024} KB, k={f['k']}", file=sys.stderr)
+          f"Phishing.Database {len(db)}, age {age} days; destroylist {len(ds)}), Bloom {f['m'] // 8 // 1024} KB, k={f['k']}", file=sys.stderr)
     return f, info
 
 
@@ -751,7 +834,7 @@ def main():
     if os.path.exists(cpath):
         try:
             c = json.load(open(cpath, encoding="utf-8"))
-            community["domains"] = [{"d": str(x["d"]).lower()} for x in c.get("domains", []) if "." in str(x.get("d", ""))]
+            community["domains"] = [{"d": str(x["d"]).lower()} for x in c.get("domains", []) if "." in str(x.get("d", "")) and x.get("src") != "watch"]
             community["phones"] = [{"p": str(x["p"])} for x in c.get("phones", []) if str(x.get("p", "")).isdigit()]
         except Exception as e:
             print(f"community.json ignored: {e}", file=sys.stderr)
@@ -771,7 +854,7 @@ def main():
             "malware": "URLhaus + MalwareBazaar (abuse.ch, CC0)",
             "community": "Horus Shield user reports, confirmed by the Horus team",
             "mercenary": "MVT indicators (mvt-project/mvt-indicators, MIT; sets by Amnesty International, Citizen Lab, Google, Lookout and others)",
-            "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent",
+            "phishing": "phishunt.io (CC0 1.0) + Phishing.Database (Phishing-Database/Phishing.Database, MIT) while recent + destroylist (phishdestroy/destroylist, MIT)",
             "android": "OSV Android ecosystem (Android Security Bulletins, Google, CC BY 4.0)",
             "attestation": "Android key attestation revocation list (android.googleapis.com/attestation/status)",
             "popular": "Chrome UX Report top 1M origins (Google, CC BY 4.0, via zakird/crux-top-lists) + Majestic Million (majestic.com, CC BY 3.0)",
@@ -782,6 +865,8 @@ def main():
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
+            "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
+            "windowsBuilds": sum(len(v) for v in win["builds"].values()),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
         "phishing": phishing,
