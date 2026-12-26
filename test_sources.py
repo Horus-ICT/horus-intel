@@ -71,4 +71,27 @@ for d in ("cibeg.com", "www.cibeg.com", "ebank.nbe.com.eg", "digital.gov.eg", "b
           "equatedata.xyz", "bbconline.co.id", "hdconline.com.au", "nbeads.com", "cibc.com", "value-shop.com", "cairo-post.com", "youm7.com", "google.com"):
     assert hit(d) is None, (d, hit(d))
 ok("the real sites and unrelated names are not")
+# ---- Android malware fingerprints: what a phone is given
+H = lambda c, i: (c + f"{i:063x}").upper()
+reply = lambda k: json.dumps({"query_status": "ok", "data": [{"sha256_hash": H("a", i), "file_type": "apk"} for i in range(k)] + [{"sha256_hash": H("e", 1), "file_type": "exe"}]})
+def apk(text, old=(), full=None, extra=None):
+    log = io.StringIO()
+    with contextlib.redirect_stderr(log): return b.apk_hashes(lambda *a, **k: text, "KEY", extra, list(old), full), log.getvalue()
+got, _ = apk(reply(1000), extra=[H("c", 9)]); assert len(got) == 1001 and H("e", 1) not in got and got[0] == H("c", 9)
+ok("only APK fingerprints enter the Android list")
+old = [H("b", i) for i in range(29_900)]
+got, _ = apk(reply(1000), old); assert len(got) == 30_000 and got[:1000] == [H("a", i) for i in range(1000)] and got[1000] == old[0]
+ok("new ones go first and the oldest fall off at the cap")
+got, log = apk(None, old); assert got == old and "STALE" in log
+ok("a day without the source keeps yesterday's list and says STALE")
+def broken(): raise OSError("https://x/KEY/full")
+got, log = apk(reply(10), full=broken); assert len(got) == 10 and "KEY" not in log
+ok("a failed full index never prints the key")
+rows = ['# comment', f'"2026-01-01 00:00:00", "{"1"*64}", "{"1"*32}", "{"1"*40}", "x", "a.apk", "apk", "application/zip", "Hydra"',
+        f'"2026-05-01 00:00:00", "{"2"*64}", "{"2"*32}", "{"2"*40}", "x", "b.exe", "exe", "application/x-dosexec", "n/a"',
+        f'"2026-06-01 00:00:00", "{"3"*64}", "{"3"*32}", "{"3"*40}", "x", "c", "apk", "application/zip", "n/a"']
+assert b.apk_rows(rows) == ["3" * 64, "1" * 64]; ok("the full index gives APKs only, newest first")
+assert b.phone_hashes({"apk": old[:499], "sha256": ["X"]}) == ["X"] and b.phone_hashes({"apk": old[:500], "sha256": ["X"]}) == old[:500]
+ok("a phone keeps the mixed list until the Android one is big enough")
+
 print(f"\nall {n} checks passed")

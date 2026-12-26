@@ -86,3 +86,8 @@ Studio (owner only). `.github/workflows/control.yml` signs it with the intel key
 `horus-control-v1\n` (so it can never pass as a threat pack, or the other way round) and publishes
 `control.json` + `control.sig` to the `intel` release. Only commits by the owner are signed. Phones accept a file
 only if the signature verifies and its `seq` is newer than the last one they accepted. Test: `python test_control.py`.
+
+## Android malware fingerprints
+
+`malware.sha256` holds every kind of file (the Windows edition uses it). `malware.apk` holds APK files only: MalwareBazaar's newest 1,000 each day, ThreatFox's `apk.*` families,
+and MalwareBazaar's full index once, to start the list. It grows daily up to 30,000, newest first. The phone pack carries this list as `malware_sha256` once it holds 500 or more.
