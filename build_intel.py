@@ -19,7 +19,7 @@ Usage:
 
 Needs: pyyaml, cryptography.
 """
-import argparse, base64, datetime as dt, gzip, hashlib, json, math, os, re, sys, time, urllib.request, urllib.error
+import argparse, base64, csv, datetime as dt, gzip, hashlib, io, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
 import android_exposure
 
@@ -319,13 +319,68 @@ def build_c2(stalk_yaml):
                     TF_EXTRA["urls"].append(re.sub(r"^https?://", "", v, flags=re.I).rstrip("/").lower())
                 elif t == "sha256_hash":
                     TF_EXTRA["sha256"].append(v.upper())
+                    if str(r.get("malware") or "").lower().startswith("apk."):   # Malpedia names: apk.hydra, win.lumma...
+                        TF_EXTRA.setdefault("apk", []).append(v.upper())
         print(f"  ThreatFox: {n} IOCs", file=sys.stderr)
     except Exception as e:
         print(f"  ThreatFox skipped: {e}", file=sys.stderr)
     return {"domains": [{"d": k, **v} for k, v in domains.items()], "ips": [{"ip": k, **v} for k, v in ips.items()]}
 
 
-def build_malware(extra_hashes=None, extra_urls=None):
+APK_CAP, APK_MIN = 30000, 500   # phones get the Android list once it holds APK_MIN; before that, the mixed one
+
+
+def apk_hashes(fetch, key, extra, old, full=None):
+    """SHA-256 of Android malware, newest first. A phone only ever compares APK files, so Windows samples were wasted room:
+    on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list."""
+    new = [h.upper() for h in extra or []]
+    if key:
+        t = fetch("https://mb-api.abuse.ch/api/v1/", data=b"query=get_file_type&file_type=apk&limit=1000")
+        try:
+            rows = (json.loads(t).get("data") or []) if t else []
+            new += [str(x.get("sha256_hash") or "").upper() for x in rows if str(x.get("file_type") or "").lower() == "apk"]
+        except Exception as e:
+            print(f"  MalwareBazaar APK list parse: {e}", file=sys.stderr)
+        if not new:
+            print("STALE: no Android malware fingerprints came today, keeping yesterday's", file=sys.stderr)
+        if len(old) < 5000 and full:
+            try:
+                new += full()
+            except Exception as e:
+                print(f"  MalwareBazaar full index skipped: {type(e).__name__}", file=sys.stderr)   # the address holds the key
+    out = [h for h in dict.fromkeys(new + list(old)) if re.fullmatch(r"[0-9A-F]{64}", h)][:APK_CAP]
+    print(f"  Android malware SHA-256: {len(out)} ({len(old)} carried over)", file=sys.stderr)
+    return out
+
+
+def apk_rows(lines):
+    """SHA-256 of the rows whose file type is apk, newest first (the index is sorted by time)."""
+    rows = []
+    for r in csv.reader((l for l in lines if not l.startswith("#")), skipinitialspace=True):
+        r = [c.strip().strip('"') for c in r]
+        h = next((c for c in r if re.fullmatch(r"[0-9a-fA-F]{64}", c)), "")
+        if h and "apk" in [c.lower() for c in r[3:9]]:
+            rows.append((r[0], h.upper()))
+    return [h for _, h in sorted(rows, reverse=True)]
+
+
+def bazaar_full_apk(key):
+    import tempfile, zipfile
+    with tempfile.TemporaryFile() as f:
+        req = urllib.request.Request(f"https://mb-api.abuse.ch/v2/files/exports/{key}/full.csv.zip", headers={**UA, "Auth-Key": key})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                if f.tell() > 2 << 30:
+                    raise ValueError("too large")
+        z = zipfile.ZipFile(f)
+        with z.open(z.namelist()[0]) as g:
+            out = apk_rows(io.TextIOWrapper(g, "utf-8", "replace"))
+    print(f"  MalwareBazaar full index: {len(out)} APKs", file=sys.stderr)
+    return out
+
+
+def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     """abuse.ch URLhaus (malware URLs) + MalwareBazaar (recent SHA-256). Both CC0, need ABUSECH_AUTH_KEY."""
     key = os.environ.get("ABUSECH_AUTH_KEY", "").strip()
     hdr = {**UA, **({"Auth-Key": key} if key else {})}
@@ -394,10 +449,16 @@ def build_malware(extra_hashes=None, extra_urls=None):
     hashes = list(dict.fromkeys(new_h + [h for h in old_h if h not in hashes]))[:30000]
     print(f"  carried over from the previous pack: {len(old_u)} URLs, {len(old_h)} hashes", file=sys.stderr)
     print(f"  Malware URLs: {len(urls)}, SHA-256: {len(hashes)}", file=sys.stderr)
-    return {"urls": urls, "sha256": hashes}
+    apk = apk_hashes(fetch, key, extra_apk, pm.get("apk") or [], (lambda: bazaar_full_apk(key)) if key else None)
+    return {"urls": urls, "sha256": hashes, "apk": apk}
 
 
 _PREV = None
+
+
+def phone_hashes(mal):
+    apk = mal.get("apk") or []
+    return apk if len(apk) >= APK_MIN else mal.get("sha256", [])
 
 
 def prev_pack():
@@ -787,7 +848,7 @@ def main():
     c2 = build_c2(STALK_YAML)
     oui = build_oui()
     print("Malware URLs / hashes...", file=sys.stderr)
-    mal = build_malware(TF_EXTRA["sha256"], TF_EXTRA["urls"])
+    mal = build_malware(TF_EXTRA["sha256"], TF_EXTRA["urls"], TF_EXTRA.get("apk"))
     prev = prev_pack()
     print("Android patch levels (OSV) + attestation revocations...", file=sys.stderr)
     spl_counts, revoked = prev.get("android_spl_counts") or {}, prev.get("attest_revoked") or []
@@ -872,7 +933,7 @@ def main():
         "stats": {
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
-            "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])),
+            "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])), "malwareApk": len(mal.get("apk", [])),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
@@ -906,7 +967,7 @@ def main():
         "attest_revoked": revoked,
         "app_floors": pack["app_floors"],
         "malware_urls": mal.get("urls", []),
-        "malware_sha256": mal.get("sha256", []),
+        "malware_sha256": phone_hashes(mal),
         "phishing": phishing,
         "popular": popular,
         "popularFile": popular_file,
