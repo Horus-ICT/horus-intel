@@ -357,7 +357,7 @@ def apk_hashes(fetch, key, extra, old, full=None):
             # one day's answer is about a hundred files: start the list from the known families
             for q in [f"query=get_siginfo&signature={f}&limit=1000" for f in APK_FAMILIES] + [f"query=get_taginfo&tag={t}&limit=1000" for t in APK_TAGS]:
                 found += ask(q)
-        new += [h for _, h in sorted(set(found), reverse=True)]
+        new += [h for _, h in sorted(dict.fromkeys(found), key=lambda x: x[0], reverse=True)]
         if not today:
             print("STALE: no Android malware fingerprints came today, keeping yesterday's", file=sys.stderr)
         if len(old) < 5000 and full:
