@@ -330,18 +330,35 @@ def build_c2(stalk_yaml):
 APK_CAP, APK_MIN = 30000, 500   # phones get the Android list once it holds APK_MIN; before that, the mixed one
 
 
+# Android families as MalwareBazaar names them, and tags its reporters use. Asked only while the list is short.
+APK_FAMILIES = ["Hydra", "SpyNote", "Cerberus", "Anatsa", "TeaBot", "Ermac", "Hook", "Octo", "Coper", "GodFather", "Alien", "IRATA", "SpyMax", "Copybara", "BTMOB",
+                "ToxicPanda", "Joker", "FluBot", "SharkBot", "Medusa", "Xenomorph", "Vultur", "BRATA", "AhMyth", "Triada", "Mamont", "Anubis", "Rafel", "Crocodilus", "TrickMo"]
+APK_TAGS = ["apk", "android", "signed-apk", "SpyNote", "banker"]
+
+
 def apk_hashes(fetch, key, extra, old, full=None):
     """SHA-256 of Android malware, newest first. A phone only ever compares APK files, so Windows samples were wasted room:
     on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list."""
     new = [h.upper() for h in extra or []]
     if key:
-        t = fetch("https://mb-api.abuse.ch/api/v1/", data=b"query=get_file_type&file_type=apk&limit=1000")
-        try:
-            rows = (json.loads(t).get("data") or []) if t else []
-            new += [str(x.get("sha256_hash") or "").upper() for x in rows if str(x.get("file_type") or "").lower() == "apk"]
-        except Exception as e:
-            print(f"  MalwareBazaar APK list parse: {e}", file=sys.stderr)
-        if not new:
+        def ask(q):
+            t = fetch("https://mb-api.abuse.ch/api/v1/", data=q.encode())
+            try:
+                r = json.loads(t) if t else {}
+                rows = r.get("data") if isinstance(r.get("data"), list) else []
+            except Exception as e:
+                print(f"  MalwareBazaar APK list parse: {e}", file=sys.stderr); rows, r = [], {}
+            got = [(str(x.get("first_seen") or ""), str(x.get("sha256_hash") or "").upper()) for x in rows if str(x.get("file_type") or "").lower() == "apk"]
+            print(f"    {q}: {len(got)} APKs of {len(rows)} ({r.get('query_status')})", file=sys.stderr)
+            return got
+        found = ask("query=get_file_type&file_type=apk&limit=1000")
+        today = len(found)
+        if len(old) < 5000:
+            # one day's answer is about a hundred files: start the list from the known families
+            for q in [f"query=get_siginfo&signature={f}&limit=1000" for f in APK_FAMILIES] + [f"query=get_taginfo&tag={t}&limit=1000" for t in APK_TAGS]:
+                found += ask(q)
+        new += [h for _, h in sorted(set(found), reverse=True)]
+        if not today:
             print("STALE: no Android malware fingerprints came today, keeping yesterday's", file=sys.stderr)
         if len(old) < 5000 and full:
             try:
@@ -365,19 +382,29 @@ def apk_rows(lines):
 
 
 def bazaar_full_apk(key):
+    """The whole index, zipped or plain. Its address is only shown after signing in, so the likely ones are tried."""
     import tempfile, zipfile
-    with tempfile.TemporaryFile() as f:
-        req = urllib.request.Request(f"https://mb-api.abuse.ch/v2/files/exports/{key}/full.csv.zip", headers={**UA, "Auth-Key": key})
-        with urllib.request.urlopen(req, timeout=300) as r:
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-                if f.tell() > 2 << 30:
-                    raise ValueError("too large")
-        z = zipfile.ZipFile(f)
-        with z.open(z.namelist()[0]) as g:
-            out = apk_rows(io.TextIOWrapper(g, "utf-8", "replace"))
-    print(f"  MalwareBazaar full index: {len(out)} APKs", file=sys.stderr)
-    return out
+    for name in ("full.csv", "full.csv.zip", "full.zip"):
+        with tempfile.TemporaryFile() as f:
+            try:
+                req = urllib.request.Request(f"https://mb-api.abuse.ch/v2/files/exports/{key}/{name}", headers={**UA, "Auth-Key": key})
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    while chunk := r.read(1 << 20):
+                        f.write(chunk)
+                        if f.tell() > 2 << 30:
+                            raise ValueError("too large")
+                size = f.tell(); f.seek(0); zipped = f.read(2) == b"PK"; f.seek(0)
+                if zipped:
+                    z = zipfile.ZipFile(f); g = z.open(z.namelist()[0])
+                else:
+                    g = f
+                out = apk_rows(io.TextIOWrapper(g, "utf-8", "replace"))
+                print(f"  MalwareBazaar {name}: {size >> 10} KB, zipped={zipped}, {len(out)} APKs", file=sys.stderr)
+                if out:
+                    return out
+            except Exception as e:
+                print(f"  MalwareBazaar {name}: {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr)   # the address holds the key
+    return []
 
 
 def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
