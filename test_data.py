@@ -59,10 +59,12 @@ def check_app_floors(data: dict) -> None:
     """A wrong entry here warns everyone who has the app, so every one needs a source, and "exploited" a strong one."""
     seen = set()
     for x in data["apps"]:
-        assert set(x) <= {"pkg", "min", "fixed", "ref", "smsOnly", "zeroClick", "exploited", "source"}, f"unknown field: {x}"
+        assert set(x) <= {"pkg", "min", "minName", "fixed", "ref", "smsOnly", "zeroClick", "exploited", "source"}, f"unknown field: {x}"
         assert re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) and x["pkg"] not in seen, f"bad or repeated package: {x}"
         seen.add(x["pkg"])
-        assert type(x["min"]) is int and x["min"] > 0, f"min must be a versionCode: {x}"
+        assert ("min" in x) != ("minName" in x), f"one of min and minName: {x}"
+        assert "min" not in x or (type(x["min"]) is int and x["min"] > 0), f"min must be a versionCode: {x}"
+        assert "minName" not in x or re.fullmatch(r"\d+(\.\d+){1,4}", x["minName"]), f"minName must be a version like 2.26.7.11: {x}"
         assert re.fullmatch(r"\d{4}-\d{2}(-\d{2})?", x["fixed"]) and x["ref"], f"fixed and ref are needed: {x}"
         assert x["source"].startswith("https://"), f"a source is needed: {x}"
         assert all(type(x.get(k, False)) is bool for k in ("smsOnly", "zeroClick", "exploited")), f"flags are true or false: {x}"

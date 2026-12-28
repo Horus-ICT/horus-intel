@@ -154,4 +154,14 @@ W = C("microsoft:windows_11_24h2", part="o")
 u = v.windows_used([rec(10, (W, "", EX, "10.0.26100.4061"), used=True), rec(11, (W, "", EX, "10.0.26100.9999")), rec(12, (C("microsoft:windows_server_2025", part="o"), "", EX, "10.0.26100.5000"), used=True)])
 assert u == {"26100": [{"cve": "CVE-2026-10", "ubr": 4061}]}; ok("Windows: only flaws used in attacks, with the update that fixes them")
 
+# ---- the oldest safe version of phone apps
+import datetime as dt
+kv = {"apps": [{"name": "Google Chrome", "ranges": [{"versionEndExcluding": e, "dateAdded": d, "cve": c} for e, d, c in
+      (("149.0.7827.103", "2026-06-10", "CVE-A"), ("157.0.8103.50", "2026-11-10", "CVE-B"), ("160.0.1.2", "2026-12-20", "CVE-C"))]}]}
+fl = b.chromium_floors(kv, dt.date(2026, 12, 29))
+assert {x["pkg"] for x in fl} == set(b.CHROMIUM_APPS) and all(x["minName"] == "157.0" and x["exploited"] and "CVE-B" in x["ref"] for x in fl)
+ok("phone browsers take the newest flaw used in attacks, after phones had time to update")
+assert b.chromium_floors({"apps": []}) == [] and b.chromium_floors(kv, dt.date(2020, 1, 1)) == []; ok("no list of flaws, no floor")
+assert len(b.app_floors()) >= 4 and all(("min" in x) != ("minName" in x) for x in b.app_floors()); ok("app_floors.json reads well")
+
 print(f"\nall {n} checks passed")

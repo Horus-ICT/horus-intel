@@ -903,13 +903,33 @@ FINANCE_EG = [
 ]
 
 
+CHROMIUM_APPS = ("com.android.chrome", "com.google.android.webview", "com.microsoft.emmx")
+CHROMIUM_WAIT = 21   # days: phones get a new Chrome over a week or two
+
+
+def chromium_floors(kev, today=None):
+    """Phone browsers built on Chromium: the newest flaw CISA lists as used in attacks, and the main version that fixed it.
+    Only the main number is used, because the last ones differ between phones and computers."""
+    today = today or dt.date.today()
+    best = None
+    for r in next((a["ranges"] for a in kev.get("apps", []) if a["name"] == "Google Chrome"), []):
+        n = vulns.nums(r.get("versionEndExcluding"))
+        if n and str(r.get("dateAdded") or "9999")[:10] <= (today - dt.timedelta(days=CHROMIUM_WAIT)).isoformat():
+            best = max(best or (0,), (n[0], r["dateAdded"][:7], r["cve"]))
+    if not best or best[0] < 100:
+        return []
+    return [{"pkg": p, "minName": f"{best[0]}.0", "fixed": best[1], "ref": f"{best[2]}, CISA KEV", "smsOnly": False, "zeroClick": False, "exploited": True} for p in CHROMIUM_APPS]
+
+
 def app_floors():
     """app_floors.json, reviewed by hand: the fields phones read (Doors.kt in horus-mobile). A broken file stops the build."""
     out = []
     for x in json.load(open(os.path.join(HERE, "app_floors.json"), encoding="utf-8"))["apps"]:
-        if not re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) or not isinstance(x["min"], int) or x["min"] <= 0:
+        code, name = x.get("min"), x.get("minName")
+        good = (isinstance(code, int) and code > 0 and name is None) or (code is None and re.fullmatch(r"\d+(\.\d+){1,4}", str(name)))
+        if not re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) or not good:
             raise RuntimeError(f"app_floors.json: bad entry {x}")
-        out.append({k: x[k] for k in ("pkg", "min", "fixed", "ref", "smsOnly", "zeroClick", "exploited") if k in x})
+        out.append({k: x[k] for k in ("pkg", "min", "minName", "fixed", "ref", "smsOnly", "zeroClick", "exploited") if k in x})
     return out
 
 
@@ -1053,7 +1073,7 @@ def main():
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
         "android_spl_counts": spl_counts,
         "attest_revoked": revoked,
-        "app_floors": app_floors(),
+        "app_floors": app_floors() + chromium_floors(kev),
     }
     data = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     open(os.path.join(a.out, "horus-intel.json"), "wb").write(data)

@@ -17,7 +17,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | IEEE OUI (silverwind/oui-data) | Vendor names for devices on the home network |
 | phishunt.io (CC0 1.0) + Phishing.Database (MIT) while recent + destroylist (MIT, live primary list without popular sites) | Phishing domains for the link check (Bloom filter). phishunt's feed covers 24 hours, so each domain is kept 30 days in `phish-state.json`, a release asset whose SHA-256 is recorded in the signed pack |
 | Egyptian banks and wallets list | Detecting fake bank apps installed from outside a store |
-| `app_floors.json` | The oldest safe version of apps that open content from strangers, reviewed by hand; each entry carries its source |
+| `app_floors.json` | The oldest safe version of apps that open content from strangers, reviewed by hand; each entry carries its source. Chrome, WebView and Edge are added by `chromium_floors` from CISA KEV: the main version that fixed the newest flaw used in attacks, 21 days after CISA listed it |
 | `community.json` | Scam links and numbers reported by users and approved in Horus Studio |
 
 ## Keys
