@@ -124,6 +124,12 @@ ok("the ready-made key of the B4A app maker is left out, also when yesterday's l
 assert not certs([smp(1, "Hydra", seen="2026-06-01"), smp(2, "Hydra", seen="2026-07-01")], [{"k": K, "f": "Hydra", "n": 2}]) and certs([smp(1, "Hydra", seen="2026-02-01"), smp(2, "Hydra", seen="2026-07-01")])
 ok("a key made more than two years before the first malware found with it came with a tool")
 assert not certs([smp(1, "Hydra", seen=""), smp(2, "Hydra", seen="")]); ok("a file without a date proves nothing")
+DPT = {"k": "1|20241105125239|20491030125239", "f": "IRATA", "n": 13}
+assert not certs([], [DPT]) and not certs([smp(i, "IRATA", "01", "dpt", a="2024-11-05T12:52:39Z", seen="2025-01-01") for i in range(9)])
+ok("the key inside the open-source packer dpt-shell is left out, also from yesterday's list")
+for w_ in ("test", "Test", "debug", "key0", "", "my-test"): assert not certs([smp(i, "Hydra", who=w_) for i in range(9)], [{"k": K, "f": "Hydra", "n": 9}]), w_
+assert certs([smp(i, "Hydra", who="Tester Soft") for i in range(2)]) and certs([smp(i, "Joker", who="Android") for i in range(2)])
+ok("a key with a name that says nothing (test, debug, key0) is left out; a real name is not")
 o = {"k": "a1|20200101000000|20400101000000", "f": "Hydra", "n": 5}
 assert certs([], [o]) == [o]; ok("a day without the source keeps yesterday's keys")
 # ---- flaws in Windows programs (vulns.py)
