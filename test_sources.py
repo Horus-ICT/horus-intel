@@ -102,8 +102,8 @@ assert b.phone_hashes({"apk": old[:499], "sha256": ["X"]}) == ["X"] and b.phone_
 ok("a phone keeps the mixed list until the Android one is big enough")
 
 # ---- the keys malware is signed with
-def smp(i, fam, serial="4c1a9b77", who="Dev", typ="apk", a="2024-03-01T10:11:12Z", **k):
-    return {"sha256_hash": H("f", i), "file_type": typ, "signature": fam, "code_sign": [{"subject_cn": who, "issuer_cn": who, "serial_number": serial, "valid_from": a, "valid_to": "2051-07-18T10:11:12Z", **k}]}
+def smp(i, fam, serial="4c1a9b77", who="Dev", typ="apk", a="2024-03-01T10:11:12Z", seen="2024-05-01 00:00:00", **k):
+    return {"first_seen": seen, "sha256_hash": H("f", i), "file_type": typ, "signature": fam, "code_sign": [{"subject_cn": who, "issuer_cn": who, "serial_number": serial, "valid_from": a, "valid_to": "2051-07-18T10:11:12Z", **k}]}
 def certs(rows, old=()):
     with contextlib.redirect_stderr(io.StringIO()): return b.apk_certs(rows, list(old))
 K = "4c1a9b77|20240301101112|20510718101112"
@@ -118,6 +118,12 @@ mixed = [smp(i, f) for i, f in enumerate(["Hydra", "Hydra", "SpyNote", "Anubis"]
 assert not certs(mixed) and not certs(mixed, [{"k": K, "f": "Hydra", "n": 2}]); ok("a key passed around between families is left out, also when yesterday listed it")
 assert certs([smp(i, f) for i, f in enumerate(["Cerberus", "Ermac", "Hook", "Alien"] * 2)]); ok("names for one line of malware are one family")
 assert not certs([smp(1, "Hydra"), smp(2, "Hydra"), smp(3, "Triada")]); ok("a key seen with malware that hides in honest companies' apps is left out")
+assert not certs([smp(i, "IRATA", "58118218", "Anywhere Software", a="2016-08-24T08:23:07Z", seen="2016-09-01") for i in range(9)])
+assert not certs([], [{"k": "58118218|20160824082307|20541223082307", "f": "IRATA", "n": 115}, {"k": "231bc320|20160110080309|21151217080309", "f": "IRATA", "n": 138}])
+ok("the ready-made key of the B4A app maker is left out, also when yesterday's list has it")
+assert not certs([smp(1, "Hydra", seen="2026-06-01"), smp(2, "Hydra", seen="2026-07-01")], [{"k": K, "f": "Hydra", "n": 2}]) and certs([smp(1, "Hydra", seen="2026-02-01"), smp(2, "Hydra", seen="2026-07-01")])
+ok("a key made more than two years before the first malware found with it came with a tool")
+assert not certs([smp(1, "Hydra", seen=""), smp(2, "Hydra", seen="")]); ok("a file without a date proves nothing")
 o = {"k": "a1|20200101000000|20400101000000", "f": "Hydra", "n": 5}
 assert certs([], [o]) == [o]; ok("a day without the source keeps yesterday's keys")
 # ---- flaws in Windows programs (vulns.py)
