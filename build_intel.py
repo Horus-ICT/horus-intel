@@ -357,6 +357,10 @@ PUBLIC_KEYS = {"936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "f2b9
                "231bc320"}   # 138 IRATA files, and the video app TVTap: passed around too
 # Malware makers make their own key shortly before they use it. A key much older than the first malware found with it came with a tool.
 CERT_OLD_DAYS = 730
+# Ready-made keys whose serial is too common to name alone.
+PUBLIC_IDS = {"1|20241105125239|20491030125239"}   # dpt.jks, inside the open-source packer luoyesiqiu/dpt-shell
+# A name that says "made to try something": such keys come with tools and tutorials, and nothing shows whose they are.
+CERT_PLAIN = re.compile(r"(my|the)?[ _.-]*(test|testing|debug|demo|sample|example|key\d*|testkey|android ?debug|unknown|dpt)", re.I)
 CERT_CAP, CERT_SAMPLES, CERT_FAMILIES = 3000, 2, 3
 
 
@@ -390,6 +394,8 @@ def apk_certs(rows, old):
     # one sample of a skipped family is enough to leave a key out
     shared |= {k for k, f in seen.items() if CERT_SKIP & set(f)}
 
+    shared |= PUBLIC_IDS | {k for k, n in who.items() if not n.strip() or CERT_PLAIN.fullmatch(n.strip())}
+
     def days(d):
         try:
             return dt.date.fromisoformat(d).toordinal()
@@ -408,7 +414,7 @@ def apk_certs(rows, old):
         if x.get("k") not in shared and x["k"].split("|")[0] not in PUBLIC_KEYS:
             out.setdefault(x["k"], x)
     top = sorted(out.values(), key=lambda x: (-x["n"], x["k"]))[:CERT_CAP]
-    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared or old ones left out", file=sys.stderr)
+    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared, old or nameless ones left out", file=sys.stderr)
     for x in top[:60]:   # public facts, for the person who reviews the list
         print(f"    key {x['k']} {x['f']} {x['n']} files, name: {who.get(x['k'], '(from the last list)')}", file=sys.stderr)
     return top
