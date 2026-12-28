@@ -352,7 +352,11 @@ FAMILY_LINE = {"Ermac": "Cerberus", "Hook": "Cerberus", "Alien": "Cerberus", "Co
 CERT_SKIP = {"Triada"}
 # Keys published with Android's own source code (build/target/product/security): malware and honest apps both use them.
 PUBLIC_KEYS = {"936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "f2b98e6123572c4e", "fc6cb0d8a6fdd168", "12265aa5a599552b5eaf4e8224c7f69078bc3c8b",
-               "1d82c820beb4bd63c3e9a381c1951c75bb1a7be7", "316246427ac953bcc11293eabfadeed873a589bd", "bde2adf8f2115a3e6da3a30dd1f386633457371"}
+               "1d82c820beb4bd63c3e9a381c1951c75bb1a7be7", "316246427ac953bcc11293eabfadeed873a589bd", "bde2adf8f2115a3e6da3a30dd1f386633457371",
+               "58118218",   # "Anywhere Software", the ready-made key of the B4A app maker: 115 IRATA files on 2026-12-28, and any B4A user's app
+               "231bc320"}   # 138 IRATA files, and the video app TVTap: passed around too
+# Malware makers make their own key shortly before they use it. A key much older than the first malware found with it came with a tool.
+CERT_OLD_DAYS = 730
 CERT_CAP, CERT_SAMPLES, CERT_FAMILIES = 3000, 2, 3
 
 
@@ -370,7 +374,7 @@ def cert_id(c):
 def apk_certs(rows, old):
     """Keys that signed at least CERT_SAMPLES different APKs of one known family. A key found with CERT_FAMILIES families or more
     is one that is passed around (a public or a leaked key), so it proves nothing and is left out, also from yesterday's list."""
-    seen = {}
+    seen, first, who = {}, {}, {}
     for x in rows:
         fam = str(x.get("signature") or "")
         if str(x.get("file_type") or "").lower() != "apk" or fam not in APK_FAMILIES:
@@ -380,19 +384,33 @@ def apk_certs(rows, old):
             k = cert_id(c) if isinstance(c, dict) else None
             if k:
                 seen.setdefault(k, {}).setdefault(fam, set()).add(str(x.get("sha256_hash") or "").lower())
+                first[k] = min(first.get(k, "9999"), str(x.get("first_seen") or "9999")[:10])
+                who[k] = str(c.get("subject_cn") or "")[:40]
     shared = {k for k, f in seen.items() if len({FAMILY_LINE.get(n, n) for n in f}) >= CERT_FAMILIES}
     # one sample of a skipped family is enough to leave a key out
     shared |= {k for k, f in seen.items() if CERT_SKIP & set(f)}
+
+    def days(d):
+        try:
+            return dt.date.fromisoformat(d).toordinal()
+        except ValueError:
+            return None   # no date: nothing to compare, so the key is not trusted as evidence
+    for k in seen:
+        made, found = k.split("|")[1], days(first[k])
+        if found is None or found - (days(f"{made[:4]}-{made[4:6]}-{made[6:8]}") or 0) > CERT_OLD_DAYS:
+            shared.add(k)
     out = {}
     for k, f in seen.items():
         fam, files = max(f.items(), key=lambda kv: (len(kv[1]), kv[0]))
         if k not in shared and len(files) >= CERT_SAMPLES:
             out[k] = {"k": k, "f": fam, "n": len(set().union(*f.values()))}
     for x in old or []:
-        if x.get("k") not in shared:
+        if x.get("k") not in shared and x["k"].split("|")[0] not in PUBLIC_KEYS:
             out.setdefault(x["k"], x)
     top = sorted(out.values(), key=lambda x: (-x["n"], x["k"]))[:CERT_CAP]
-    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared ones left out", file=sys.stderr)
+    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared or old ones left out", file=sys.stderr)
+    for x in top[:60]:   # public facts, for the person who reviews the list
+        print(f"    key {x['k']} {x['f']} {x['n']} files, name: {who.get(x['k'], '(from the last list)')}", file=sys.stderr)
     return top
 
 
@@ -576,7 +594,7 @@ def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     ask_all = len(old_apk) < 5000 or dt.date.today().weekday() == 0
     apk = apk_hashes(fetch, key, extra_apk, old_apk, (lambda: bazaar_full_apk(key)) if key else None, rows, ask_all)
     # judged only when all the families were asked: one day's files cannot show that a key is shared
-    certs = apk_certs(rows, pm.get("certs")) if ask_all else pm.get("certs") or []
+    certs = apk_certs(rows, pm.get("certs")) if ask_all else apk_certs([], pm.get("certs"))
     prev_short = pm.get("short") or {}
     fam = windows_hashes(fetch) if key and (not prev_short or dt.date.today().weekday() == 0) else []
     short = short_hashes(new_h + fam + apk, prev_short, old_h)

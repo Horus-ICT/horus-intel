@@ -100,5 +100,6 @@ and, while the list is under 5,000, the known Android families and tags and the 
 
 A fingerprint stops matching when one byte of the file changes; the key that signed it usually stays. `malware.certs` (phones: `malware_certs`) lists the keys that signed at least two
 different APKs of one known family, as `serial|valid from|valid to`, because MalwareBazaar gives no fingerprint of the key. Left out on purpose: the public keys that come with Android's source
-code, developers' debug keys, keys found with three or more unrelated families (passed around), and any key seen with Triada, which hides inside honest companies' apps. Judged on Mondays, and on
+code, developers' debug keys, keys found with three or more unrelated families (passed around), any key seen with Triada, which hides inside honest companies' apps, and keys made more than two years before the first malware found with them, because those came with a tool
+(the first list, on 2026-12-28, held the ready-made key of the B4A app maker). The build log prints the list with the names, for review. Judged on Mondays, and on
 every run while the APK list is under 5,000; other days keep the last list. A phone uses it only for apps that did not come from a store.
