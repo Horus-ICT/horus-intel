@@ -7,6 +7,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | Source | Used by Horus for |
 |---|---|
 | CISA KEV + NVD records (+ EPSS) | Installed software whose version has actively exploited vulnerabilities |
+| NVD records, last four years (`vulns.py`) | `vuln_apps`: 40 or so common Windows programs with serious flaws that a newer version fixes. `windows.used`: for each Windows build, the flaws used in real attacks and the update that fixes them |
 | endoflife.date | Software and Windows versions that are out of support |
 | Microsoft Windows release health | How far behind on updates a Windows build is |
 | LOLDrivers | Known vulnerable or malicious drivers (BYOVD) |
@@ -16,7 +17,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | IEEE OUI (silverwind/oui-data) | Vendor names for devices on the home network |
 | phishunt.io (CC0 1.0) + Phishing.Database (MIT) while recent + destroylist (MIT, live primary list without popular sites) | Phishing domains for the link check (Bloom filter). phishunt's feed covers 24 hours, so each domain is kept 30 days in `phish-state.json`, a release asset whose SHA-256 is recorded in the signed pack |
 | Egyptian banks and wallets list | Detecting fake bank apps installed from outside a store |
-| `app_floors.json` | The oldest safe version of apps that open content from strangers, reviewed by hand; each entry carries its source |
+| `app_floors.json` | The oldest safe version of apps that open content from strangers, reviewed by hand; each entry carries its source. Chrome, WebView and Edge are added by `chromium_floors` from CISA KEV: the main version that fixed the newest flaw used in attacks, 21 days after CISA listed it |
 | `community.json` | Scam links and numbers reported by users and approved in Horus Studio |
 
 ## Keys
@@ -91,3 +92,13 @@ only if the signature verifies and its `seq` is newer than the last one they acc
 
 `malware.sha256` holds every kind of file (the Windows edition uses it). `malware.apk` holds APK files only: MalwareBazaar's newest each day (about a hundred), ThreatFox's `apk.*` families,
 and, while the list is under 5,000, the known Android families and tags and the full index. It grows daily up to 30,000, newest first. The phone pack carries this list as `malware_sha256` once it holds 500 or more.
+
+`malware.short` is every fingerprint seen so far, up to 400,000, as the first 8 bytes of each SHA-256 (newest first, base64). It starts from the lists above and the known Windows families
+(`WIN_FAMILIES`, asked again on Mondays). The Windows edition reads it beside `malware.sha256`; the phone pack does not carry it.
+
+## Keys malware is signed with
+
+A fingerprint stops matching when one byte of the file changes; the key that signed it usually stays. `malware.certs` (phones: `malware_certs`) lists the keys that signed at least two
+different APKs of one known family, as `serial|valid from|valid to`, because MalwareBazaar gives no fingerprint of the key. Left out on purpose: the public keys that come with Android's source
+code, developers' debug keys, keys found with three or more unrelated families (passed around), and any key seen with Triada, which hides inside honest companies' apps. Judged on Mondays, and on
+every run while the APK list is under 5,000; other days keep the last list. A phone uses it only for apps that did not come from a store.

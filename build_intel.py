@@ -22,6 +22,7 @@ Needs: pyyaml, cryptography.
 import argparse, base64, csv, datetime as dt, gzip, hashlib, io, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
 import android_exposure
+import vulns
 
 UA = {"User-Agent": "Horus-Intel-Builder/1.0 (+https://github.com)"}
 GH = "https://raw.githubusercontent.com"
@@ -73,7 +74,10 @@ KEV_APPS = [
     ("7-Zip", r"^7-Zip", ["7-zip:7-zip"], r"7-zip"),
     ("Google Chrome", r"^Google Chrome$", ["google:chrome"], r"google.*chrom"),
     ("Microsoft Edge", r"^Microsoft Edge$", ["microsoft:edge_chromium", "microsoft:edge"], r"microsoft.*edge|google.*chrom"),
-    ("Mozilla Firefox", r"^Mozilla Firefox", ["mozilla:firefox"], r"mozilla.*firefox"),
+    # two entries: a patched long-support version (ESR 128.14) has a smaller number than the ordinary fix (131.0.2)
+    ("Mozilla Firefox", r"^Mozilla Firefox(?!.*\bESR\b)", ["mozilla:firefox"], r"mozilla.*firefox"),
+    ("Mozilla Firefox ESR", r"^Mozilla Firefox.*\bESR\b", ["mozilla:firefox", "mozilla:firefox_esr"], r"mozilla.*firefox"),
+    ("WPS Office", r"^WPS Office", ["kingsoft:wps_office"], r"kingsoft.*wps"),
     ("Notepad++", r"^Notepad\+\+", ["notepad-plus-plus:notepad\\+\\+"], r"notepad"),
     ("Adobe Acrobat / Reader", r"^Adobe Acrobat", ["adobe:acrobat_reader_dc", "adobe:acrobat_dc", "adobe:acrobat_reader", "adobe:acrobat"], r"adobe.*(acrobat|reader)"),
     ("Zoom", r"^Zoom( Workplace)?", ["zoom:meetings", "zoom:zoom", "zoom:workplace_desktop"], r"^zoom"),
@@ -95,7 +99,8 @@ def nvd_record(cve):
     return get_json(url, timeout=60)
 
 
-def cpe_ranges(rec, cpes):
+def cpe_ranges(rec, cpes, esr=None):
+    """[esr]: True keeps only long-support entries, False leaves them out, None takes all."""
     out = []
     for cfg in rec.get("configurations", []) or []:
         for node in cfg.get("nodes", []):
@@ -104,6 +109,10 @@ def cpe_ranges(rec, cpes):
                     continue
                 parts = m.get("criteria", "").split(":")
                 if len(parts) < 6 or parts[2] != "a" or ":".join(parts[3:5]) not in cpes:
+                    continue
+                if esr is not None and esr != (parts[9:10] == ["esr"] or parts[4].endswith("_esr")):
+                    continue
+                if parts[10:11] and parts[10] in vulns.NOT_WINDOWS:
                     continue
                 r = {k: m[k] for k in ("versionStartIncluding", "versionStartExcluding", "versionEndIncluding", "versionEndExcluding") if k in m}
                 if not r and parts[5] not in ("*", "-"):
@@ -128,7 +137,7 @@ def build_kev(epss_on=True):
             rec = nvd_record(v["cveID"])
             if not rec:
                 continue
-            rs = cpe_ranges(rec, cpes)
+            rs = cpe_ranges(rec, cpes, name.endswith("ESR") if "Firefox" in name else None)
             if not rs:
                 continue
             for r in rs:
@@ -336,9 +345,61 @@ APK_FAMILIES = ["Hydra", "SpyNote", "Cerberus", "Anatsa", "TeaBot", "Ermac", "Ho
 APK_TAGS = ["apk", "android", "signed-apk", "SpyNote", "banker"]
 
 
-def apk_hashes(fetch, key, extra, old, full=None):
+# ---- the keys malware is signed with. A changed file has a new SHA-256, but the same author usually keeps the same key.
+# Names for one line of malware that reporters use for each other, so one author is not counted as several.
+FAMILY_LINE = {"Ermac": "Cerberus", "Hook": "Cerberus", "Alien": "Cerberus", "Coper": "Octo", "SpyMax": "SpyNote", "TeaBot": "Anatsa"}
+# Lives inside other people's apps and in the system of cheap phones: its key can be an honest company's.
+CERT_SKIP = {"Triada"}
+# Keys published with Android's own source code (build/target/product/security): malware and honest apps both use them.
+PUBLIC_KEYS = {"936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "f2b98e6123572c4e", "fc6cb0d8a6fdd168", "12265aa5a599552b5eaf4e8224c7f69078bc3c8b",
+               "1d82c820beb4bd63c3e9a381c1951c75bb1a7be7", "316246427ac953bcc11293eabfadeed873a589bd", "bde2adf8f2115a3e6da3a30dd1f386633457371"}
+CERT_CAP, CERT_SAMPLES, CERT_FAMILIES = 3000, 2, 3
+
+
+def cert_id(c):
+    """serial|from|to, the way the phone writes it (SignerId in horus-mobile). The source gives no fingerprint of the key.
+    None for a key that says nothing about who signed: Android's public keys and the debug keys of developers' tools."""
+    serial = str(c.get("serial_number") or "").lower().replace(":", "").lstrip("0")
+    a, z = (re.sub(r"\D", "", str(c.get(k) or ""))[:14] for k in ("valid_from", "valid_to"))
+    who = f"{c.get('subject_cn') or ''} {c.get('issuer_cn') or ''}".lower()
+    if not re.fullmatch(r"[0-9a-f]{1,40}", serial) or len(a) != 14 or len(z) != 14 or serial in PUBLIC_KEYS or "android debug" in who:
+        return None
+    return f"{serial}|{a}|{z}"
+
+
+def apk_certs(rows, old):
+    """Keys that signed at least CERT_SAMPLES different APKs of one known family. A key found with CERT_FAMILIES families or more
+    is one that is passed around (a public or a leaked key), so it proves nothing and is left out, also from yesterday's list."""
+    seen = {}
+    for x in rows:
+        fam = str(x.get("signature") or "")
+        if str(x.get("file_type") or "").lower() != "apk" or fam not in APK_FAMILIES:
+            continue
+        cs = x.get("code_sign")
+        for c in cs if isinstance(cs, list) else [cs] if isinstance(cs, dict) else []:
+            k = cert_id(c) if isinstance(c, dict) else None
+            if k:
+                seen.setdefault(k, {}).setdefault(fam, set()).add(str(x.get("sha256_hash") or "").lower())
+    shared = {k for k, f in seen.items() if len({FAMILY_LINE.get(n, n) for n in f}) >= CERT_FAMILIES}
+    # one sample of a skipped family is enough to leave a key out
+    shared |= {k for k, f in seen.items() if CERT_SKIP & set(f)}
+    out = {}
+    for k, f in seen.items():
+        fam, files = max(f.items(), key=lambda kv: (len(kv[1]), kv[0]))
+        if k not in shared and len(files) >= CERT_SAMPLES:
+            out[k] = {"k": k, "f": fam, "n": len(set().union(*f.values()))}
+    for x in old or []:
+        if x.get("k") not in shared:
+            out.setdefault(x["k"], x)
+    top = sorted(out.values(), key=lambda x: (-x["n"], x["k"]))[:CERT_CAP]
+    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared ones left out", file=sys.stderr)
+    return top
+
+
+def apk_hashes(fetch, key, extra, old, full=None, keep=None, weekly=False):
     """SHA-256 of Android malware, newest first. A phone only ever compares APK files, so Windows samples were wasted room:
-    on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list."""
+    on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list.
+    [keep] collects the rows for apk_certs; [weekly] asks for the families again even when the list is long."""
     new = [h.upper() for h in extra or []]
     if key:
         def ask(q):
@@ -346,6 +407,8 @@ def apk_hashes(fetch, key, extra, old, full=None):
             try:
                 r = json.loads(t) if t else {}
                 rows = r.get("data") if isinstance(r.get("data"), list) else []
+                if keep is not None:
+                    keep.extend(rows)   # not +=: that would make it a new local name
             except Exception as e:
                 print(f"  MalwareBazaar APK list parse: {e}", file=sys.stderr); rows, r = [], {}
             got = [(str(x.get("first_seen") or ""), str(x.get("sha256_hash") or "").upper()) for x in rows if str(x.get("file_type") or "").lower() == "apk"]
@@ -353,7 +416,7 @@ def apk_hashes(fetch, key, extra, old, full=None):
             return got
         found = ask("query=get_file_type&file_type=apk&limit=1000")
         today = len(found)
-        if len(old) < 5000:
+        if len(old) < 5000 or weekly:
             # one day's answer is about a hundred files: start the list from the known families
             for q in [f"query=get_siginfo&signature={f}&limit=1000" for f in APK_FAMILIES] + [f"query=get_taginfo&tag={t}&limit=1000" for t in APK_TAGS]:
                 found += ask(q)
@@ -405,6 +468,39 @@ def bazaar_full_apk(key):
             except Exception as e:
                 print(f"  MalwareBazaar {name}: {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr)   # the address holds the key
     return []
+
+
+# Windows families as MalwareBazaar names them: thieves of passwords and accounts, remote control, loaders and ransomware.
+WIN_FAMILIES = ["AgentTesla", "Formbook", "RedLineStealer", "LummaStealer", "StealC", "Vidar", "RaccoonStealer", "Rhadamanthys", "SnakeKeylogger", "LokiBot", "AZORult",
+                "RemcosRAT", "AsyncRAT", "njrat", "XWorm", "QuasarRAT", "DCRat", "NanoCore", "VenomRAT", "NetSupport", "GuLoader", "SmokeLoader", "Amadey", "PureLogsStealer",
+                "Qakbot", "Emotet", "IcedID", "LockBit", "Phobos", "Stop", "CoinMiner", "Ramnit", "Neshta"]
+SHORT_CAP = 400_000   # 8 bytes each: 3.2 MB in the full pack. The phone pack does not carry it
+
+
+def short_hashes(new, prev, old_list):
+    """Every fingerprint seen so far, newest first, as the first 8 bytes of each SHA-256. The list of whole fingerprints stops at 30,000,
+    so each new one pushed an old one out. Two different files share 8 bytes once in 18 quintillion: with 400,000 listed, a computer
+    with a million files has a chance of about 1 in 46 million of one wrong match. [prev]: yesterday's; [old_list] starts the first one."""
+    raw = base64.b64decode((prev or {}).get("b64") or "")
+    old = [raw[i:i + 8] for i in range(0, len(raw) - len(raw) % 8, 8)]
+    keep = [bytes.fromhex(h[:16]) for h in list(new) + list(old_list) if re.fullmatch(r"[0-9A-Fa-f]{64}", h)]
+    out = list(dict.fromkeys(keep + old))[:SHORT_CAP]
+    print(f"  Malware fingerprints, short form: {len(out)} ({len(old)} carried over)", file=sys.stderr)
+    return {"n": len(out), "bytes": 8, "b64": base64.b64encode(b"".join(out)).decode()}
+
+
+def windows_hashes(fetch):
+    """SHA-256 of the known Windows families, up to 1,000 each. Asked once a week."""
+    out = []
+    for f in WIN_FAMILIES:
+        try:
+            r = json.loads(fetch("https://mb-api.abuse.ch/api/v1/", data=f"query=get_siginfo&signature={f}&limit=1000".encode()) or "{}")
+            got = [str(x.get("sha256_hash") or "").upper() for x in (r.get("data") if isinstance(r.get("data"), list) else [])]
+        except Exception as e:
+            print(f"  MalwareBazaar {f}: {type(e).__name__}", file=sys.stderr); got = []
+        print(f"    {f}: {len(got)}", file=sys.stderr)
+        out += [h for h in got if re.fullmatch(r"[0-9A-F]{64}", h)]
+    return out
 
 
 def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
@@ -476,8 +572,15 @@ def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     hashes = list(dict.fromkeys(new_h + [h for h in old_h if h not in hashes]))[:30000]
     print(f"  carried over from the previous pack: {len(old_u)} URLs, {len(old_h)} hashes", file=sys.stderr)
     print(f"  Malware URLs: {len(urls)}, SHA-256: {len(hashes)}", file=sys.stderr)
-    apk = apk_hashes(fetch, key, extra_apk, pm.get("apk") or [], (lambda: bazaar_full_apk(key)) if key else None)
-    return {"urls": urls, "sha256": hashes, "apk": apk}
+    rows, old_apk = [], pm.get("apk") or []
+    ask_all = len(old_apk) < 5000 or dt.date.today().weekday() == 0
+    apk = apk_hashes(fetch, key, extra_apk, old_apk, (lambda: bazaar_full_apk(key)) if key else None, rows, ask_all)
+    # judged only when all the families were asked: one day's files cannot show that a key is shared
+    certs = apk_certs(rows, pm.get("certs")) if ask_all else pm.get("certs") or []
+    prev_short = pm.get("short") or {}
+    fam = windows_hashes(fetch) if key and (not prev_short or dt.date.today().weekday() == 0) else []
+    short = short_hashes(new_h + fam + apk, prev_short, old_h)
+    return {"urls": urls, "sha256": hashes, "short": short, "apk": apk, "certs": certs}
 
 
 _PREV = None
@@ -836,13 +939,33 @@ FINANCE_EG = [
 ]
 
 
+CHROMIUM_APPS = ("com.android.chrome", "com.google.android.webview", "com.microsoft.emmx")
+CHROMIUM_WAIT = 21   # days: phones get a new Chrome over a week or two
+
+
+def chromium_floors(kev, today=None):
+    """Phone browsers built on Chromium: the newest flaw CISA lists as used in attacks, and the main version that fixed it.
+    Only the main number is used, because the last ones differ between phones and computers."""
+    today = today or dt.date.today()
+    best = None
+    for r in next((a["ranges"] for a in kev.get("apps", []) if a["name"] == "Google Chrome"), []):
+        n = vulns.nums(r.get("versionEndExcluding"))
+        if n and str(r.get("dateAdded") or "9999")[:10] <= (today - dt.timedelta(days=CHROMIUM_WAIT)).isoformat():
+            best = max(best or (0,), (n[0], r["dateAdded"][:7], r["cve"]))
+    if not best or best[0] < 100:
+        return []
+    return [{"pkg": p, "minName": f"{best[0]}.0", "fixed": best[1], "ref": f"{best[2]}, CISA KEV", "smsOnly": False, "zeroClick": False, "exploited": True} for p in CHROMIUM_APPS]
+
+
 def app_floors():
     """app_floors.json, reviewed by hand: the fields phones read (Doors.kt in horus-mobile). A broken file stops the build."""
     out = []
     for x in json.load(open(os.path.join(HERE, "app_floors.json"), encoding="utf-8"))["apps"]:
-        if not re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) or not isinstance(x["min"], int) or x["min"] <= 0:
+        code, name = x.get("min"), x.get("minName")
+        good = (isinstance(code, int) and code > 0 and name is None) or (code is None and re.fullmatch(r"\d+(\.\d+){1,4}", str(name)))
+        if not re.fullmatch(r"[A-Za-z]\w*(\.[A-Za-z]\w*)+", x["pkg"]) or not good:
             raise RuntimeError(f"app_floors.json: bad entry {x}")
-        out.append({k: x[k] for k in ("pkg", "min", "fixed", "ref", "smsOnly", "zeroClick", "exploited") if k in x})
+        out.append({k: x[k] for k in ("pkg", "min", "minName", "fixed", "ref", "smsOnly", "zeroClick", "exploited") if k in x})
     return out
 
 
@@ -867,6 +990,15 @@ def main():
     eol = build_eol()
     print("Windows...", file=sys.stderr)
     win = {"cycles": build_windows_cycles(), "builds": build_windows_builds()}
+    print("Flaws in Windows and common programs (NVD)...", file=sys.stderr)
+    prev = prev_pack()
+    try:
+        vuln_apps, win["used"] = vulns.build(get)
+        if len(vuln_apps) < 20 or not win["used"]:
+            raise RuntimeError(f"only {len(vuln_apps)} programs and {len(win['used'])} Windows builds")
+    except Exception as e:
+        print(f"STALE: NVD flaw list failed, keeping yesterday's: {e}", file=sys.stderr)
+        vuln_apps, win["used"] = prev.get("vuln_apps") or [], (prev.get("windows") or {}).get("used") or {}
     print("LOLDrivers...", file=sys.stderr)
     drv = build_drivers()
     print("Stalkerware...", file=sys.stderr)
@@ -961,9 +1093,11 @@ def main():
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])), "malwareApk": len(mal.get("apk", [])),
+            "malwareCerts": len(mal.get("certs", [])), "malwareShort": (mal.get("short") or {}).get("n", 0),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
+            "vulnApps": len(vuln_apps), "vulnCount": sum(r["n"] for x in vuln_apps for r in x["ranges"]), "windowsUsed": len({x["cve"] for v in win["used"].values() for x in v}),
             "windowsBuilds": sum(len(v) for v in win["builds"].values()),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
@@ -971,11 +1105,11 @@ def main():
         "phishingState": phish_info.get("state", {}),
         "popular": popular,
         "popularFile": popular_file,
-        "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
+        "kev": kev, "vuln_apps": vuln_apps, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
         "android_spl_counts": spl_counts,
         "attest_revoked": revoked,
-        "app_floors": app_floors(),
+        "app_floors": app_floors() + chromium_floors(kev),
     }
     data = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     open(os.path.join(a.out, "horus-intel.json"), "wb").write(data)
@@ -995,6 +1129,7 @@ def main():
         "app_floors": pack["app_floors"],
         "malware_urls": mal.get("urls", []),
         "malware_sha256": phone_hashes(mal),
+        "malware_certs": mal.get("certs", []),
         "phishing": phishing,
         "popular": popular,
         "popularFile": popular_file,

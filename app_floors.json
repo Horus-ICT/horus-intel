@@ -1,5 +1,5 @@
 {
-  "_": "Apps that open content from strangers, and the oldest version without a published flaw. min: versionCode. fixed: when the fix came out. ref: who described it. smsOnly: counts only when it is the phone's SMS app. zeroClick: needs no tap. exploited: used in real attacks (makes the phone's verdict 'exposed', so add it only with a source such as CISA KEV).",
+  "_": "Apps that open content from strangers, and the oldest version without a published flaw. min: versionCode, or minName: the version as the store shows it (use one of the two). fixed: when the fix came out. ref: who described it. smsOnly: counts only when it is the phone's SMS app. zeroClick: needs no tap. exploited: used in real attacks (makes the phone's verdict 'exposed', so add it only with a source such as CISA KEV). Browsers built on Chromium are not written here: build_intel.py takes theirs from CISA KEV (chromium_floors).",
   "apps": [
     {
       "pkg": "com.google.android.apps.messaging",
@@ -10,6 +10,36 @@
       "zeroClick": true,
       "exploited": false,
       "source": "https://towerofhanoi.it/writeups/google-messages-rcs-rce/"
+    },
+    {
+      "pkg": "com.whatsapp",
+      "minName": "2.26.7.11",
+      "fixed": "2026-05",
+      "ref": "CVE-2026-23866, WhatsApp",
+      "smsOnly": false,
+      "zeroClick": false,
+      "exploited": false,
+      "source": "https://www.whatsapp.com/security/advisories/2026"
+    },
+    {
+      "pkg": "org.telegram.messenger",
+      "minName": "10.14.5",
+      "fixed": "2024-07",
+      "ref": "CVE-2024-7014 (EvilVideo), ESET",
+      "smsOnly": false,
+      "zeroClick": false,
+      "exploited": false,
+      "source": "https://www.welivesecurity.com/en/eset-research/cursed-tapes-exploiting-evilvideo-vulnerability-telegram-android/"
+    },
+    {
+      "pkg": "com.adobe.reader",
+      "minName": "24.5.0.33694",
+      "fixed": "2024-06",
+      "ref": "CVE-2024-34129, Adobe APSB24-50",
+      "smsOnly": false,
+      "zeroClick": false,
+      "exploited": false,
+      "source": "https://helpx.adobe.com/security/products/acrobat-android/apsb24-50.html"
     }
   ]
 }

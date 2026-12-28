@@ -101,4 +101,80 @@ assert b.apk_rows(rows) == ["3" * 64, "1" * 64]; ok("the full index gives APKs o
 assert b.phone_hashes({"apk": old[:499], "sha256": ["X"]}) == ["X"] and b.phone_hashes({"apk": old[:500], "sha256": ["X"]}) == old[:500]
 ok("a phone keeps the mixed list until the Android one is big enough")
 
+# ---- the keys malware is signed with
+def smp(i, fam, serial="4c1a9b77", who="Dev", typ="apk", a="2024-03-01T10:11:12Z", **k):
+    return {"sha256_hash": H("f", i), "file_type": typ, "signature": fam, "code_sign": [{"subject_cn": who, "issuer_cn": who, "serial_number": serial, "valid_from": a, "valid_to": "2051-07-18T10:11:12Z", **k}]}
+def certs(rows, old=()):
+    with contextlib.redirect_stderr(io.StringIO()): return b.apk_certs(rows, list(old))
+K = "4c1a9b77|20240301101112|20510718101112"
+assert certs([smp(1, "Hydra"), smp(2, "Hydra")]) == [{"k": K, "f": "Hydra", "n": 2}]; ok("a key that signed two files of one family is listed")
+assert certs([smp(1, "Hydra", "004C1A9B77", a="2024-03-01 10:11:12"), smp(2, "Hydra")])[0]["k"] == K; ok("zeros, capitals and date styles do not matter")
+assert not certs([smp(1, "Hydra"), smp(1, "Hydra")]) and not certs([smp(1, "Hydra")]); ok("one file, also when it comes twice, is not enough")
+assert not certs([smp(1, None), smp(2, None)]) and not certs([smp(1, "SomeName"), smp(2, "SomeName")]) and not certs([smp(1, "Hydra", typ="exe"), smp(2, "Hydra", typ="exe")])
+ok("files without a known Android family do not count")
+for bad in ("936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "0BDE2ADF8F2115A3E6DA3A30DD1F386633457371"): assert not certs([smp(i, "SpyNote", bad) for i in range(9)]), bad
+assert not certs([smp(i, "SpyNote", "01", "Android Debug") for i in range(9)]); ok("Android's public keys and debug keys are never listed: honest apps use them too")
+mixed = [smp(i, f) for i, f in enumerate(["Hydra", "Hydra", "SpyNote", "Anubis"])]
+assert not certs(mixed) and not certs(mixed, [{"k": K, "f": "Hydra", "n": 2}]); ok("a key passed around between families is left out, also when yesterday listed it")
+assert certs([smp(i, f) for i, f in enumerate(["Cerberus", "Ermac", "Hook", "Alien"] * 2)]); ok("names for one line of malware are one family")
+assert not certs([smp(1, "Hydra"), smp(2, "Hydra"), smp(3, "Triada")]); ok("a key seen with malware that hides in honest companies' apps is left out")
+o = {"k": "a1|20200101000000|20400101000000", "f": "Hydra", "n": 5}
+assert certs([], [o]) == [o]; ok("a day without the source keeps yesterday's keys")
+# ---- flaws in Windows programs (vulns.py)
+import vulns as v
+def rec(i, *cpes, sc=8.8, used=False, nodes=None):
+    m = [{"vulnerable": True, "criteria": c, **({"versionStartIncluding": s} if s else {}), **({k: e} if e else {})} for c, s, k, e in cpes]
+    return {"id": f"CVE-2026-{i}", "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": sc}}]}, "cisaExploitAdd": "2026-01-01" if used else None,
+            "configurations": [{"operator": "AND", "nodes": [{"cpeMatch": m}] + (nodes or [])}]}
+C = lambda p, ed="*", sys_="*", part="a": f"cpe:2.3:{part}:{p}:*:*:*:*:{ed}:{sys_}:*:*"
+EX, IN = "versionEndExcluding", "versionEndIncluding"
+def flagged(recs, name, version):
+    with contextlib.redirect_stderr(io.StringIO()): L = v.app_list(recs)
+    return sum(r["n"] for a in L if a["name"] == name for r in a["ranges"] if v.in_range(version, r))
+R = [rec(1, (C("rarlab:winrar"), "", EX, "7.13"), used=True), rec(2, (C("rarlab:winrar"), "", EX, "7.12"), sc=5.0)]
+assert flagged(R, "WinRAR", "7.12") == 1 and flagged(R, "WinRAR", "7.01.0") == 1 and flagged(R, "WinRAR", "7.13") == 0 and flagged(R, "WinRAR", "7.13.0") == 0
+ok("a program is flagged below the fixed version only, and small flaws are left out")
+assert flagged([rec(3, (C("anydesk:anydesk"), "", IN, "9.0.4"))], "AnyDesk", "9.0.4") == 0 and flagged([rec(3, (C("foxit:pdf_reader"), "", IN, "2026.2.0"))], "Foxit PDF Reader", "2026.2.0") == 1
+ok("a flaw without a fixed version is not reported, except where the maker writes it as 'up to'")
+only = {"cpeMatch": [{"vulnerable": False, "criteria": C("linux:linux_kernel", part="o")}]}
+assert flagged([rec(4, (C("docker:desktop", sys_="macos"), "", EX, "4.62"))], "Docker Desktop", "4.1") == 0 and flagged([rec(5, (C("rarlab:winrar"), "", EX, "7.13"), nodes=[only])], "WinRAR", "7.1") == 0
+ok("flaws of other systems are left out")
+F = [rec(6, (C("mozilla:firefox"), "", EX, "162.0"), (C("mozilla:firefox", "esr"), "", EX, "140.17"), (C("mozilla:firefox", "esr"), "141.0", EX, "153.4")),
+     rec(7, (C("mozilla:thunderbird"), "", EX, "162.0")), rec(8, (C("mozilla:thunderbird"), "", EX, "140.17"), (C("mozilla:thunderbird"), "141.0", EX, "153.4"), (C("mozilla:thunderbird"), "154.0", EX, "162.0"))]
+assert flagged(F, "Mozilla Firefox ESR", "153.4") == 0 and flagged(F, "Mozilla Firefox ESR", "153.3") == 1 and flagged(F, "Mozilla Firefox", "161.0") == 1
+assert flagged(F, "Mozilla Thunderbird", "153.9") == 0 and flagged(F, "Mozilla Thunderbird", "140.17.1") == 0 and flagged(F, "Mozilla Thunderbird", "153.3") == 1 and flagged(F, "Mozilla Thunderbird", "161") == 2 and flagged(F, "Mozilla Thunderbird", "162.0") == 0
+ok("a patched long-support version is never called old")
+import re
+names = {n: r for n, r, *_ in b.KEV_APPS}
+assert re.search(names["Mozilla Firefox ESR"], "Mozilla Firefox 128.14.0 ESR (x64 ar)") and not re.search(names["Mozilla Firefox"], "Mozilla Firefox 128.14.0 ESR (x64 ar)") and re.search(names["Mozilla Firefox"], "Mozilla Firefox (x64 ar)")
+fx = rec(9, (C("mozilla:firefox"), "", EX, "131.0.2"), (C("mozilla:firefox", "esr"), "128.1", EX, "128.3.1"), (C("mozilla:firefox", sys_="android"), "", EX, "999"))
+assert [r[EX] for r in b.cpe_ranges(fx, ["mozilla:firefox"], True)] == ["128.3.1"] and [r[EX] for r in b.cpe_ranges(fx, ["mozilla:firefox"], False)] == ["131.0.2"]
+ok("the exploited-flaw list keeps Firefox and Firefox ESR apart, and phones out")
+W = C("microsoft:windows_11_24h2", part="o")
+u = v.windows_used([rec(10, (W, "", EX, "10.0.26100.4061"), used=True), rec(11, (W, "", EX, "10.0.26100.9999")), rec(12, (C("microsoft:windows_server_2025", part="o"), "", EX, "10.0.26100.5000"), used=True)])
+assert u == {"26100": [{"cve": "CVE-2026-10", "ubr": 4061}]}; ok("Windows: only flaws used in attacks, with the update that fixes them")
+
+# ---- the oldest safe version of phone apps
+import datetime as dt
+kv = {"apps": [{"name": "Google Chrome", "ranges": [{"versionEndExcluding": e, "dateAdded": d, "cve": c} for e, d, c in
+      (("149.0.7827.103", "2026-06-10", "CVE-A"), ("157.0.8103.50", "2026-11-10", "CVE-B"), ("160.0.1.2", "2026-12-20", "CVE-C"))]}]}
+fl = b.chromium_floors(kv, dt.date(2026, 12, 29))
+assert {x["pkg"] for x in fl} == set(b.CHROMIUM_APPS) and all(x["minName"] == "157.0" and x["exploited"] and "CVE-B" in x["ref"] for x in fl)
+ok("phone browsers take the newest flaw used in attacks, after phones had time to update")
+assert b.chromium_floors({"apps": []}) == [] and b.chromium_floors(kv, dt.date(2020, 1, 1)) == []; ok("no list of flaws, no floor")
+assert len(b.app_floors()) >= 4 and all(("min" in x) != ("minName" in x) for x in b.app_floors()); ok("app_floors.json reads well")
+
+# ---- every malware fingerprint, in short form
+import base64
+def short(*a):
+    with contextlib.redirect_stderr(io.StringIO()): return b.short_hashes(*a)
+has = lambda s, h: bytes.fromhex(h[:16]) in [base64.b64decode(s["b64"])[i:i + 8] for i in range(0, s["n"] * 8, 8)]
+import hashlib
+X = [hashlib.sha256(str(i).encode()).hexdigest().upper() for i in range(6)]
+one = short(X[:2], {}, [X[2], "not a hash"]); two = short([X[3], X[0].lower()], one, [])
+assert one["n"] == 3 and two["n"] == 4 and all(has(two, h) for h in X[:4]) and not has(two, X[4]); ok("fingerprints pile up from day to day, without repeats")
+cap, b.SHORT_CAP = b.SHORT_CAP, 3
+three = short([X[4]], two, []); b.SHORT_CAP = cap
+assert three["n"] == 3 and has(three, X[4]) and not has(three, X[2]); ok("at the cap the oldest fall off")
+
 print(f"\nall {n} checks passed")

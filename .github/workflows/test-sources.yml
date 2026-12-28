@@ -3,7 +3,7 @@ name: Source tests
 # Runs on every pull request that touches the builder: the offline tests, then the real sources (no key, nothing published).
 on:
   pull_request:
-    paths: ["build_intel.py", "check_pack.py", "brand_watch.py", "eg_brands.json", "test_sources.py", ".github/workflows/test-sources.yml", ".github/workflows/horus-intel.yml"]
+    paths: ["build_intel.py", "vulns.py", "check_pack.py", "brand_watch.py", "eg_brands.json", "test_sources.py", ".github/workflows/test-sources.yml", ".github/workflows/horus-intel.yml"]
   workflow_dispatch: {}
 
 permissions:
@@ -31,6 +31,16 @@ jobs:
           f, info = b.build_phishing({}, tempfile.mkdtemp())
           print(f["n"], info["sources"])
           assert f["n"] >= c.FLOOR["phishingDomains"] and all(v.get("domains", v.get("today")) for v in info["sources"].values()), "a source gave nothing"
+          # the newest update of every Windows build has every fix; an app list that names each program's newest fix flags nothing at it
+          import vulns as v
+          apps, used = v.build(b.get)
+          assert len(apps) >= 30 and len(used) >= 8, (len(apps), len(used))
+          for x in apps:
+              top = max((r.get("end") or r["endInc"] + ".1" for r in x["ranges"]), key=v.nums)
+              assert not any(v.in_range(top, r) for r in x["ranges"]), (x["name"], top)
+          builds = b.build_windows_builds()
+          late = {k: (u[0], builds[k][0]["ubr"]) for k, u in used.items() if k in ("19045", "22631", "26100", "26200") and k in builds and u[0]["ubr"] > builds[k][0]["ubr"]}
+          assert not late, late
           PY
           python brand_watch.py /tmp/brand-watch.json
           cat /tmp/brand-watch.json
