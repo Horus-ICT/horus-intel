@@ -92,3 +92,10 @@ only if the signature verifies and its `seq` is newer than the last one they acc
 
 `malware.sha256` holds every kind of file (the Windows edition uses it). `malware.apk` holds APK files only: MalwareBazaar's newest each day (about a hundred), ThreatFox's `apk.*` families,
 and, while the list is under 5,000, the known Android families and tags and the full index. It grows daily up to 30,000, newest first. The phone pack carries this list as `malware_sha256` once it holds 500 or more.
+
+## Keys malware is signed with
+
+A fingerprint stops matching when one byte of the file changes; the key that signed it usually stays. `malware.certs` (phones: `malware_certs`) lists the keys that signed at least two
+different APKs of one known family, as `serial|valid from|valid to`, because MalwareBazaar gives no fingerprint of the key. Left out on purpose: the public keys that come with Android's source
+code, developers' debug keys, keys found with three or more unrelated families (passed around), and any key seen with Triada, which hides inside honest companies' apps. Judged on Mondays, and on
+every run while the APK list is under 5,000; other days keep the last list. A phone uses it only for apps that did not come from a store.

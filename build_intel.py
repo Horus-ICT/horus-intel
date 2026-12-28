@@ -345,9 +345,61 @@ APK_FAMILIES = ["Hydra", "SpyNote", "Cerberus", "Anatsa", "TeaBot", "Ermac", "Ho
 APK_TAGS = ["apk", "android", "signed-apk", "SpyNote", "banker"]
 
 
-def apk_hashes(fetch, key, extra, old, full=None):
+# ---- the keys malware is signed with. A changed file has a new SHA-256, but the same author usually keeps the same key.
+# Names for one line of malware that reporters use for each other, so one author is not counted as several.
+FAMILY_LINE = {"Ermac": "Cerberus", "Hook": "Cerberus", "Alien": "Cerberus", "Coper": "Octo", "SpyMax": "SpyNote", "TeaBot": "Anatsa"}
+# Lives inside other people's apps and in the system of cheap phones: its key can be an honest company's.
+CERT_SKIP = {"Triada"}
+# Keys published with Android's own source code (build/target/product/security): malware and honest apps both use them.
+PUBLIC_KEYS = {"936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "f2b98e6123572c4e", "fc6cb0d8a6fdd168", "12265aa5a599552b5eaf4e8224c7f69078bc3c8b",
+               "1d82c820beb4bd63c3e9a381c1951c75bb1a7be7", "316246427ac953bcc11293eabfadeed873a589bd", "bde2adf8f2115a3e6da3a30dd1f386633457371"}
+CERT_CAP, CERT_SAMPLES, CERT_FAMILIES = 3000, 2, 3
+
+
+def cert_id(c):
+    """serial|from|to, the way the phone writes it (SignerId in horus-mobile). The source gives no fingerprint of the key.
+    None for a key that says nothing about who signed: Android's public keys and the debug keys of developers' tools."""
+    serial = str(c.get("serial_number") or "").lower().replace(":", "").lstrip("0")
+    a, z = (re.sub(r"\D", "", str(c.get(k) or ""))[:14] for k in ("valid_from", "valid_to"))
+    who = f"{c.get('subject_cn') or ''} {c.get('issuer_cn') or ''}".lower()
+    if not re.fullmatch(r"[0-9a-f]{1,40}", serial) or len(a) != 14 or len(z) != 14 or serial in PUBLIC_KEYS or "android debug" in who:
+        return None
+    return f"{serial}|{a}|{z}"
+
+
+def apk_certs(rows, old):
+    """Keys that signed at least CERT_SAMPLES different APKs of one known family. A key found with CERT_FAMILIES families or more
+    is one that is passed around (a public or a leaked key), so it proves nothing and is left out, also from yesterday's list."""
+    seen = {}
+    for x in rows:
+        fam = str(x.get("signature") or "")
+        if str(x.get("file_type") or "").lower() != "apk" or fam not in APK_FAMILIES:
+            continue
+        cs = x.get("code_sign")
+        for c in cs if isinstance(cs, list) else [cs] if isinstance(cs, dict) else []:
+            k = cert_id(c) if isinstance(c, dict) else None
+            if k:
+                seen.setdefault(k, {}).setdefault(fam, set()).add(str(x.get("sha256_hash") or "").lower())
+    shared = {k for k, f in seen.items() if len({FAMILY_LINE.get(n, n) for n in f}) >= CERT_FAMILIES}
+    # one sample of a skipped family is enough to leave a key out
+    shared |= {k for k, f in seen.items() if CERT_SKIP & set(f)}
+    out = {}
+    for k, f in seen.items():
+        fam, files = max(f.items(), key=lambda kv: (len(kv[1]), kv[0]))
+        if k not in shared and len(files) >= CERT_SAMPLES:
+            out[k] = {"k": k, "f": fam, "n": len(set().union(*f.values()))}
+    for x in old or []:
+        if x.get("k") not in shared:
+            out.setdefault(x["k"], x)
+    top = sorted(out.values(), key=lambda x: (-x["n"], x["k"]))[:CERT_CAP]
+    print(f"  Malware signing keys: {len(top)} of {len(seen)} seen, {len(shared)} shared ones left out", file=sys.stderr)
+    return top
+
+
+def apk_hashes(fetch, key, extra, old, full=None, keep=None, weekly=False):
     """SHA-256 of Android malware, newest first. A phone only ever compares APK files, so Windows samples were wasted room:
-    on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list."""
+    on 2026-12-26 the mixed list was at its cap of 30,000. [full] reads MalwareBazaar's whole index, once, to start the list.
+    [keep] collects the rows for apk_certs; [weekly] asks for the families again even when the list is long."""
     new = [h.upper() for h in extra or []]
     if key:
         def ask(q):
@@ -355,6 +407,8 @@ def apk_hashes(fetch, key, extra, old, full=None):
             try:
                 r = json.loads(t) if t else {}
                 rows = r.get("data") if isinstance(r.get("data"), list) else []
+                if keep is not None:
+                    keep.extend(rows)   # not +=: that would make it a new local name
             except Exception as e:
                 print(f"  MalwareBazaar APK list parse: {e}", file=sys.stderr); rows, r = [], {}
             got = [(str(x.get("first_seen") or ""), str(x.get("sha256_hash") or "").upper()) for x in rows if str(x.get("file_type") or "").lower() == "apk"]
@@ -362,7 +416,7 @@ def apk_hashes(fetch, key, extra, old, full=None):
             return got
         found = ask("query=get_file_type&file_type=apk&limit=1000")
         today = len(found)
-        if len(old) < 5000:
+        if len(old) < 5000 or weekly:
             # one day's answer is about a hundred files: start the list from the known families
             for q in [f"query=get_siginfo&signature={f}&limit=1000" for f in APK_FAMILIES] + [f"query=get_taginfo&tag={t}&limit=1000" for t in APK_TAGS]:
                 found += ask(q)
@@ -485,8 +539,12 @@ def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     hashes = list(dict.fromkeys(new_h + [h for h in old_h if h not in hashes]))[:30000]
     print(f"  carried over from the previous pack: {len(old_u)} URLs, {len(old_h)} hashes", file=sys.stderr)
     print(f"  Malware URLs: {len(urls)}, SHA-256: {len(hashes)}", file=sys.stderr)
-    apk = apk_hashes(fetch, key, extra_apk, pm.get("apk") or [], (lambda: bazaar_full_apk(key)) if key else None)
-    return {"urls": urls, "sha256": hashes, "apk": apk}
+    rows, old_apk = [], pm.get("apk") or []
+    ask_all = len(old_apk) < 5000 or dt.date.today().weekday() == 0
+    apk = apk_hashes(fetch, key, extra_apk, old_apk, (lambda: bazaar_full_apk(key)) if key else None, rows, ask_all)
+    # judged only when all the families were asked: one day's files cannot show that a key is shared
+    certs = apk_certs(rows, pm.get("certs")) if ask_all else pm.get("certs") or []
+    return {"urls": urls, "sha256": hashes, "apk": apk, "certs": certs}
 
 
 _PREV = None
@@ -979,6 +1037,7 @@ def main():
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])), "malwareApk": len(mal.get("apk", [])),
+            "malwareCerts": len(mal.get("certs", [])),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
@@ -1014,6 +1073,7 @@ def main():
         "app_floors": pack["app_floors"],
         "malware_urls": mal.get("urls", []),
         "malware_sha256": phone_hashes(mal),
+        "malware_certs": mal.get("certs", []),
         "phishing": phishing,
         "popular": popular,
         "popularFile": popular_file,
