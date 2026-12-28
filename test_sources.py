@@ -101,4 +101,24 @@ assert b.apk_rows(rows) == ["3" * 64, "1" * 64]; ok("the full index gives APKs o
 assert b.phone_hashes({"apk": old[:499], "sha256": ["X"]}) == ["X"] and b.phone_hashes({"apk": old[:500], "sha256": ["X"]}) == old[:500]
 ok("a phone keeps the mixed list until the Android one is big enough")
 
+# ---- the keys malware is signed with
+def smp(i, fam, serial="4c1a9b77", who="Dev", typ="apk", a="2024-03-01T10:11:12Z", **k):
+    return {"sha256_hash": H("f", i), "file_type": typ, "signature": fam, "code_sign": [{"subject_cn": who, "issuer_cn": who, "serial_number": serial, "valid_from": a, "valid_to": "2051-07-18T10:11:12Z", **k}]}
+def certs(rows, old=()):
+    with contextlib.redirect_stderr(io.StringIO()): return b.apk_certs(rows, list(old))
+K = "4c1a9b77|20240301101112|20510718101112"
+assert certs([smp(1, "Hydra"), smp(2, "Hydra")]) == [{"k": K, "f": "Hydra", "n": 2}]; ok("a key that signed two files of one family is listed")
+assert certs([smp(1, "Hydra", "004C1A9B77", a="2024-03-01 10:11:12"), smp(2, "Hydra")])[0]["k"] == K; ok("zeros, capitals and date styles do not matter")
+assert not certs([smp(1, "Hydra"), smp(1, "Hydra")]) and not certs([smp(1, "Hydra")]); ok("one file, also when it comes twice, is not enough")
+assert not certs([smp(1, None), smp(2, None)]) and not certs([smp(1, "SomeName"), smp(2, "SomeName")]) and not certs([smp(1, "Hydra", typ="exe"), smp(2, "Hydra", typ="exe")])
+ok("files without a known Android family do not count")
+for bad in ("936eacbe07f201df", "b3998086d056cffa", "f2a73396bd38767a", "0BDE2ADF8F2115A3E6DA3A30DD1F386633457371"): assert not certs([smp(i, "SpyNote", bad) for i in range(9)]), bad
+assert not certs([smp(i, "SpyNote", "01", "Android Debug") for i in range(9)]); ok("Android's public keys and debug keys are never listed: honest apps use them too")
+mixed = [smp(i, f) for i, f in enumerate(["Hydra", "Hydra", "SpyNote", "Anubis"])]
+assert not certs(mixed) and not certs(mixed, [{"k": K, "f": "Hydra", "n": 2}]); ok("a key passed around between families is left out, also when yesterday listed it")
+assert certs([smp(i, f) for i, f in enumerate(["Cerberus", "Ermac", "Hook", "Alien"] * 2)]); ok("names for one line of malware are one family")
+assert not certs([smp(1, "Hydra"), smp(2, "Hydra"), smp(3, "Triada")]); ok("a key seen with malware that hides in honest companies' apps is left out")
+o = {"k": "a1|20200101000000|20400101000000", "f": "Hydra", "n": 5}
+assert certs([], [o]) == [o]; ok("a day without the source keeps yesterday's keys")
+
 print(f"\nall {n} checks passed")
