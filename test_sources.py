@@ -84,6 +84,13 @@ got, _ = apk(reply(1000), old); assert len(got) == 30_000 and got[:1000] == [H("
 ok("new ones go first and the oldest fall off at the cap")
 got, log = apk(None, old); assert got == old and "STALE" in log
 ok("a day without the source keeps yesterday's list and says STALE")
+asked = []
+def fam(url, data=None): asked.append(data.decode()); return json.dumps({"query_status": "ok", "data": [{"sha256_hash": H("d", len(asked)), "file_type": "apk", "first_seen": f"2026-{len(asked) % 12 + 1:02d}-01"}]})
+with contextlib.redirect_stderr(io.StringIO()): got = b.apk_hashes(fam, "KEY", [], [])
+assert len(asked) == len(got) == 1 + len(b.APK_FAMILIES) + len(b.APK_TAGS)
+asked.clear()
+with contextlib.redirect_stderr(io.StringIO()): b.apk_hashes(fam, "KEY", [], old)
+assert len(asked) == 1; ok("a short list is started from the known families; a long one asks once a day")
 def broken(): raise OSError("https://x/KEY/full")
 got, log = apk(reply(10), full=broken); assert len(got) == 10 and "KEY" not in log
 ok("a failed full index never prints the key")

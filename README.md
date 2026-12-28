@@ -89,5 +89,5 @@ only if the signature verifies and its `seq` is newer than the last one they acc
 
 ## Android malware fingerprints
 
-`malware.sha256` holds every kind of file (the Windows edition uses it). `malware.apk` holds APK files only: MalwareBazaar's newest 1,000 each day, ThreatFox's `apk.*` families,
-and MalwareBazaar's full index once, to start the list. It grows daily up to 30,000, newest first. The phone pack carries this list as `malware_sha256` once it holds 500 or more.
+`malware.sha256` holds every kind of file (the Windows edition uses it). `malware.apk` holds APK files only: MalwareBazaar's newest each day (about a hundred), ThreatFox's `apk.*` families,
+and, while the list is under 5,000, the known Android families and tags and the full index. It grows daily up to 30,000, newest first. The phone pack carries this list as `malware_sha256` once it holds 500 or more.
