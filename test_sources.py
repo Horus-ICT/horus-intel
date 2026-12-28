@@ -101,4 +101,38 @@ assert b.apk_rows(rows) == ["3" * 64, "1" * 64]; ok("the full index gives APKs o
 assert b.phone_hashes({"apk": old[:499], "sha256": ["X"]}) == ["X"] and b.phone_hashes({"apk": old[:500], "sha256": ["X"]}) == old[:500]
 ok("a phone keeps the mixed list until the Android one is big enough")
 
+# ---- flaws in Windows programs (vulns.py)
+import vulns as v
+def rec(i, *cpes, sc=8.8, used=False, nodes=None):
+    m = [{"vulnerable": True, "criteria": c, **({"versionStartIncluding": s} if s else {}), **({k: e} if e else {})} for c, s, k, e in cpes]
+    return {"id": f"CVE-2026-{i}", "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": sc}}]}, "cisaExploitAdd": "2026-01-01" if used else None,
+            "configurations": [{"operator": "AND", "nodes": [{"cpeMatch": m}] + (nodes or [])}]}
+C = lambda p, ed="*", sys_="*", part="a": f"cpe:2.3:{part}:{p}:*:*:*:*:{ed}:{sys_}:*:*"
+EX, IN = "versionEndExcluding", "versionEndIncluding"
+def flagged(recs, name, version):
+    with contextlib.redirect_stderr(io.StringIO()): L = v.app_list(recs)
+    return sum(r["n"] for a in L if a["name"] == name for r in a["ranges"] if v.in_range(version, r))
+R = [rec(1, (C("rarlab:winrar"), "", EX, "7.13"), used=True), rec(2, (C("rarlab:winrar"), "", EX, "7.12"), sc=5.0)]
+assert flagged(R, "WinRAR", "7.12") == 1 and flagged(R, "WinRAR", "7.01.0") == 1 and flagged(R, "WinRAR", "7.13") == 0 and flagged(R, "WinRAR", "7.13.0") == 0
+ok("a program is flagged below the fixed version only, and small flaws are left out")
+assert flagged([rec(3, (C("anydesk:anydesk"), "", IN, "9.0.4"))], "AnyDesk", "9.0.4") == 0 and flagged([rec(3, (C("foxit:pdf_reader"), "", IN, "2026.2.0"))], "Foxit PDF Reader", "2026.2.0") == 1
+ok("a flaw without a fixed version is not reported, except where the maker writes it as 'up to'")
+only = {"cpeMatch": [{"vulnerable": False, "criteria": C("linux:linux_kernel", part="o")}]}
+assert flagged([rec(4, (C("docker:desktop", sys_="macos"), "", EX, "4.62"))], "Docker Desktop", "4.1") == 0 and flagged([rec(5, (C("rarlab:winrar"), "", EX, "7.13"), nodes=[only])], "WinRAR", "7.1") == 0
+ok("flaws of other systems are left out")
+F = [rec(6, (C("mozilla:firefox"), "", EX, "162.0"), (C("mozilla:firefox", "esr"), "", EX, "140.17"), (C("mozilla:firefox", "esr"), "141.0", EX, "153.4")),
+     rec(7, (C("mozilla:thunderbird"), "", EX, "162.0")), rec(8, (C("mozilla:thunderbird"), "", EX, "140.17"), (C("mozilla:thunderbird"), "141.0", EX, "153.4"), (C("mozilla:thunderbird"), "154.0", EX, "162.0"))]
+assert flagged(F, "Mozilla Firefox ESR", "153.4") == 0 and flagged(F, "Mozilla Firefox ESR", "153.3") == 1 and flagged(F, "Mozilla Firefox", "161.0") == 1
+assert flagged(F, "Mozilla Thunderbird", "153.9") == 0 and flagged(F, "Mozilla Thunderbird", "140.17.1") == 0 and flagged(F, "Mozilla Thunderbird", "153.3") == 1 and flagged(F, "Mozilla Thunderbird", "161") == 2 and flagged(F, "Mozilla Thunderbird", "162.0") == 0
+ok("a patched long-support version is never called old")
+import re
+names = {n: r for n, r, *_ in b.KEV_APPS}
+assert re.search(names["Mozilla Firefox ESR"], "Mozilla Firefox 128.14.0 ESR (x64 ar)") and not re.search(names["Mozilla Firefox"], "Mozilla Firefox 128.14.0 ESR (x64 ar)") and re.search(names["Mozilla Firefox"], "Mozilla Firefox (x64 ar)")
+fx = rec(9, (C("mozilla:firefox"), "", EX, "131.0.2"), (C("mozilla:firefox", "esr"), "128.1", EX, "128.3.1"), (C("mozilla:firefox", sys_="android"), "", EX, "999"))
+assert [r[EX] for r in b.cpe_ranges(fx, ["mozilla:firefox"], True)] == ["128.3.1"] and [r[EX] for r in b.cpe_ranges(fx, ["mozilla:firefox"], False)] == ["131.0.2"]
+ok("the exploited-flaw list keeps Firefox and Firefox ESR apart, and phones out")
+W = C("microsoft:windows_11_24h2", part="o")
+u = v.windows_used([rec(10, (W, "", EX, "10.0.26100.4061"), used=True), rec(11, (W, "", EX, "10.0.26100.9999")), rec(12, (C("microsoft:windows_server_2025", part="o"), "", EX, "10.0.26100.5000"), used=True)])
+assert u == {"26100": [{"cve": "CVE-2026-10", "ubr": 4061}]}; ok("Windows: only flaws used in attacks, with the update that fixes them")
+
 print(f"\nall {n} checks passed")

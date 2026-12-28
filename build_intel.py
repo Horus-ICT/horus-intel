@@ -22,6 +22,7 @@ Needs: pyyaml, cryptography.
 import argparse, base64, csv, datetime as dt, gzip, hashlib, io, json, math, os, re, sys, time, urllib.request, urllib.error
 import yaml
 import android_exposure
+import vulns
 
 UA = {"User-Agent": "Horus-Intel-Builder/1.0 (+https://github.com)"}
 GH = "https://raw.githubusercontent.com"
@@ -73,7 +74,10 @@ KEV_APPS = [
     ("7-Zip", r"^7-Zip", ["7-zip:7-zip"], r"7-zip"),
     ("Google Chrome", r"^Google Chrome$", ["google:chrome"], r"google.*chrom"),
     ("Microsoft Edge", r"^Microsoft Edge$", ["microsoft:edge_chromium", "microsoft:edge"], r"microsoft.*edge|google.*chrom"),
-    ("Mozilla Firefox", r"^Mozilla Firefox", ["mozilla:firefox"], r"mozilla.*firefox"),
+    # two entries: a patched long-support version (ESR 128.14) has a smaller number than the ordinary fix (131.0.2)
+    ("Mozilla Firefox", r"^Mozilla Firefox(?!.*\bESR\b)", ["mozilla:firefox"], r"mozilla.*firefox"),
+    ("Mozilla Firefox ESR", r"^Mozilla Firefox.*\bESR\b", ["mozilla:firefox", "mozilla:firefox_esr"], r"mozilla.*firefox"),
+    ("WPS Office", r"^WPS Office", ["kingsoft:wps_office"], r"kingsoft.*wps"),
     ("Notepad++", r"^Notepad\+\+", ["notepad-plus-plus:notepad\\+\\+"], r"notepad"),
     ("Adobe Acrobat / Reader", r"^Adobe Acrobat", ["adobe:acrobat_reader_dc", "adobe:acrobat_dc", "adobe:acrobat_reader", "adobe:acrobat"], r"adobe.*(acrobat|reader)"),
     ("Zoom", r"^Zoom( Workplace)?", ["zoom:meetings", "zoom:zoom", "zoom:workplace_desktop"], r"^zoom"),
@@ -95,7 +99,8 @@ def nvd_record(cve):
     return get_json(url, timeout=60)
 
 
-def cpe_ranges(rec, cpes):
+def cpe_ranges(rec, cpes, esr=None):
+    """[esr]: True keeps only long-support entries, False leaves them out, None takes all."""
     out = []
     for cfg in rec.get("configurations", []) or []:
         for node in cfg.get("nodes", []):
@@ -104,6 +109,10 @@ def cpe_ranges(rec, cpes):
                     continue
                 parts = m.get("criteria", "").split(":")
                 if len(parts) < 6 or parts[2] != "a" or ":".join(parts[3:5]) not in cpes:
+                    continue
+                if esr is not None and esr != (parts[9:10] == ["esr"] or parts[4].endswith("_esr")):
+                    continue
+                if parts[10:11] and parts[10] in vulns.NOT_WINDOWS:
                     continue
                 r = {k: m[k] for k in ("versionStartIncluding", "versionStartExcluding", "versionEndIncluding", "versionEndExcluding") if k in m}
                 if not r and parts[5] not in ("*", "-"):
@@ -128,7 +137,7 @@ def build_kev(epss_on=True):
             rec = nvd_record(v["cveID"])
             if not rec:
                 continue
-            rs = cpe_ranges(rec, cpes)
+            rs = cpe_ranges(rec, cpes, name.endswith("ESR") if "Firefox" in name else None)
             if not rs:
                 continue
             for r in rs:
@@ -867,6 +876,15 @@ def main():
     eol = build_eol()
     print("Windows...", file=sys.stderr)
     win = {"cycles": build_windows_cycles(), "builds": build_windows_builds()}
+    print("Flaws in Windows and common programs (NVD)...", file=sys.stderr)
+    prev = prev_pack()
+    try:
+        vuln_apps, win["used"] = vulns.build(get)
+        if len(vuln_apps) < 20 or not win["used"]:
+            raise RuntimeError(f"only {len(vuln_apps)} programs and {len(win['used'])} Windows builds")
+    except Exception as e:
+        print(f"STALE: NVD flaw list failed, keeping yesterday's: {e}", file=sys.stderr)
+        vuln_apps, win["used"] = prev.get("vuln_apps") or [], (prev.get("windows") or {}).get("used") or {}
     print("LOLDrivers...", file=sys.stderr)
     drv = build_drivers()
     print("Stalkerware...", file=sys.stderr)
@@ -964,6 +982,7 @@ def main():
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
+            "vulnApps": len(vuln_apps), "vulnCount": sum(r["n"] for x in vuln_apps for r in x["ranges"]), "windowsUsed": len({x["cve"] for v in win["used"].values() for x in v}),
             "windowsBuilds": sum(len(v) for v in win["builds"].values()),
             "communityDomains": len(community["domains"]), "communityPhones": len(community["phones"]),
         },
@@ -971,7 +990,7 @@ def main():
         "phishingState": phish_info.get("state", {}),
         "popular": popular,
         "popularFile": popular_file,
-        "kev": kev, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
+        "kev": kev, "vuln_apps": vuln_apps, "eol": eol, "windows": win, "drivers": drv, "stalkerware": stalk, "c2": c2, "oui": oui, "malware": mal, "community": community,
         "finance_eg": [{"brand": b, "rx": r} for b, r in FINANCE_EG],
         "android_spl_counts": spl_counts,
         "attest_revoked": revoked,

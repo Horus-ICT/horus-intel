@@ -7,6 +7,7 @@ Builds the signed threat-intelligence pack that Horus products download. This bu
 | Source | Used by Horus for |
 |---|---|
 | CISA KEV + NVD records (+ EPSS) | Installed software whose version has actively exploited vulnerabilities |
+| NVD records, last four years (`vulns.py`) | `vuln_apps`: 40 or so common Windows programs with serious flaws that a newer version fixes. `windows.used`: for each Windows build, the flaws used in real attacks and the update that fixes them |
 | endoflife.date | Software and Windows versions that are out of support |
 | Microsoft Windows release health | How far behind on updates a Windows build is |
 | LOLDrivers | Known vulnerable or malicious drivers (BYOVD) |
