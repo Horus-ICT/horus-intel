@@ -164,4 +164,17 @@ ok("phone browsers take the newest flaw used in attacks, after phones had time t
 assert b.chromium_floors({"apps": []}) == [] and b.chromium_floors(kv, dt.date(2020, 1, 1)) == []; ok("no list of flaws, no floor")
 assert len(b.app_floors()) >= 4 and all(("min" in x) != ("minName" in x) for x in b.app_floors()); ok("app_floors.json reads well")
 
+# ---- every malware fingerprint, in short form
+import base64
+def short(*a):
+    with contextlib.redirect_stderr(io.StringIO()): return b.short_hashes(*a)
+has = lambda s, h: bytes.fromhex(h[:16]) in [base64.b64decode(s["b64"])[i:i + 8] for i in range(0, s["n"] * 8, 8)]
+import hashlib
+X = [hashlib.sha256(str(i).encode()).hexdigest().upper() for i in range(6)]
+one = short(X[:2], {}, [X[2], "not a hash"]); two = short([X[3], X[0].lower()], one, [])
+assert one["n"] == 3 and two["n"] == 4 and all(has(two, h) for h in X[:4]) and not has(two, X[4]); ok("fingerprints pile up from day to day, without repeats")
+cap, b.SHORT_CAP = b.SHORT_CAP, 3
+three = short([X[4]], two, []); b.SHORT_CAP = cap
+assert three["n"] == 3 and has(three, X[4]) and not has(three, X[2]); ok("at the cap the oldest fall off")
+
 print(f"\nall {n} checks passed")

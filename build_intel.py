@@ -470,6 +470,39 @@ def bazaar_full_apk(key):
     return []
 
 
+# Windows families as MalwareBazaar names them: thieves of passwords and accounts, remote control, loaders and ransomware.
+WIN_FAMILIES = ["AgentTesla", "Formbook", "RedLineStealer", "LummaStealer", "StealC", "Vidar", "RaccoonStealer", "Rhadamanthys", "SnakeKeylogger", "LokiBot", "AZORult",
+                "RemcosRAT", "AsyncRAT", "njrat", "XWorm", "QuasarRAT", "DCRat", "NanoCore", "VenomRAT", "NetSupport", "GuLoader", "SmokeLoader", "Amadey", "PureLogsStealer",
+                "Qakbot", "Emotet", "IcedID", "LockBit", "Phobos", "Stop", "CoinMiner", "Ramnit", "Neshta"]
+SHORT_CAP = 400_000   # 8 bytes each: 3.2 MB in the full pack. The phone pack does not carry it
+
+
+def short_hashes(new, prev, old_list):
+    """Every fingerprint seen so far, newest first, as the first 8 bytes of each SHA-256. The list of whole fingerprints stops at 30,000,
+    so each new one pushed an old one out. Two different files share 8 bytes once in 18 quintillion: with 400,000 listed, a computer
+    with a million files has a chance of about 1 in 46 million of one wrong match. [prev]: yesterday's; [old_list] starts the first one."""
+    raw = base64.b64decode((prev or {}).get("b64") or "")
+    old = [raw[i:i + 8] for i in range(0, len(raw) - len(raw) % 8, 8)]
+    keep = [bytes.fromhex(h[:16]) for h in list(new) + list(old_list) if re.fullmatch(r"[0-9A-Fa-f]{64}", h)]
+    out = list(dict.fromkeys(keep + old))[:SHORT_CAP]
+    print(f"  Malware fingerprints, short form: {len(out)} ({len(old)} carried over)", file=sys.stderr)
+    return {"n": len(out), "bytes": 8, "b64": base64.b64encode(b"".join(out)).decode()}
+
+
+def windows_hashes(fetch):
+    """SHA-256 of the known Windows families, up to 1,000 each. Asked once a week."""
+    out = []
+    for f in WIN_FAMILIES:
+        try:
+            r = json.loads(fetch("https://mb-api.abuse.ch/api/v1/", data=f"query=get_siginfo&signature={f}&limit=1000".encode()) or "{}")
+            got = [str(x.get("sha256_hash") or "").upper() for x in (r.get("data") if isinstance(r.get("data"), list) else [])]
+        except Exception as e:
+            print(f"  MalwareBazaar {f}: {type(e).__name__}", file=sys.stderr); got = []
+        print(f"    {f}: {len(got)}", file=sys.stderr)
+        out += [h for h in got if re.fullmatch(r"[0-9A-F]{64}", h)]
+    return out
+
+
 def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     """abuse.ch URLhaus (malware URLs) + MalwareBazaar (recent SHA-256). Both CC0, need ABUSECH_AUTH_KEY."""
     key = os.environ.get("ABUSECH_AUTH_KEY", "").strip()
@@ -544,7 +577,10 @@ def build_malware(extra_hashes=None, extra_urls=None, extra_apk=None):
     apk = apk_hashes(fetch, key, extra_apk, old_apk, (lambda: bazaar_full_apk(key)) if key else None, rows, ask_all)
     # judged only when all the families were asked: one day's files cannot show that a key is shared
     certs = apk_certs(rows, pm.get("certs")) if ask_all else pm.get("certs") or []
-    return {"urls": urls, "sha256": hashes, "apk": apk, "certs": certs}
+    prev_short = pm.get("short") or {}
+    fam = windows_hashes(fetch) if key and (not prev_short or dt.date.today().weekday() == 0) else []
+    short = short_hashes(new_h + fam + apk, prev_short, old_h)
+    return {"urls": urls, "sha256": hashes, "short": short, "apk": apk, "certs": certs}
 
 
 _PREV = None
@@ -1057,7 +1093,7 @@ def main():
             "stalkerware": len(stalk), "mercenaryApps": len(merc_apps), "mercenarySets": merc_names,
             "c2Domains": len(c2["domains"]), "c2Ips": len(c2["ips"]),
             "malwareUrls": len(mal.get("urls", [])), "malwareSha256": len(mal.get("sha256", [])), "malwareApk": len(mal.get("apk", [])),
-            "malwareCerts": len(mal.get("certs", [])),
+            "malwareCerts": len(mal.get("certs", [])), "malwareShort": (mal.get("short") or {}).get("n", 0),
             "phishingDomains": phishing.get("n", 0), "phishingSources": phish_info.get("sources", {}),
             "popularDomains": popular_file.get("n", 0), "popularInline": popular.get("n", 0),
             "drivers": len(drv), "androidKev": len(kev["android"]), "oui": len(oui), "eolProducts": len(eol["products"]),
